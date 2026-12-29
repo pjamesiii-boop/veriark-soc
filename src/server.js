@@ -27,6 +27,7 @@ import { verifyPassword, newSessionToken, sessionTokenHash, canApprove, minRoleF
 const __dir = dirname(fileURLToPath(import.meta.url));
 const PUB = join(__dir, "..", "public");
 const PORT = Number(process.env.PORT || 8900);
+const HOST = process.env.HOST || "127.0.0.1"; // prod/containers must set HOST=0.0.0.0 to be reachable
 
 const baseUrl = process.env.RAPTOR_BASE_URL || "https://raptor.harpyits.com";
 const apiKey = process.env.RAPTOR_API_KEY || "";
@@ -189,6 +190,11 @@ const server = http.createServer(async (req, res) => {
     }
     // ---- public: the published trust floor (guarantees, human-gates, data handling, what we will NOT do) ----
     if (req.method === "GET" && p === "/api/trust-floor") return sendJSON(res, 200, { trustFloor: TRUST_FLOOR });
+    // ---- public: health check (DB reachable?) — for deploy/load-balancer probes ----
+    if (req.method === "GET" && p === "/healthz") {
+      try { await db.query("SELECT 1"); return sendJSON(res, 200, { ok: true, live, db: "ok" }); }
+      catch (e) { return sendJSON(res, 503, { ok: false, db: "error", error: e.message }); }
+    }
 
     // ---- public: operator auth ----
     if (req.method === "POST" && p === "/api/auth/login") {
@@ -456,8 +462,14 @@ const server = http.createServer(async (req, res) => {
   }
 });
 
-const ran = await db.migrate();
-if (ran.length) console.log(`⟦ migrations applied ⟧ ${ran.join(", ")}`);
+// In prod the app connects as a NON-BYPASSING role (to activate RLS) which lacks DDL rights, so
+// migrations run as the DB owner in a separate deploy step and the app boots with SOC_SKIP_MIGRATE=1.
+if (process.env.SOC_SKIP_MIGRATE === "1") {
+  console.log("⟦ migrations ⟧ skipped (SOC_SKIP_MIGRATE=1) — run `npm run migrate` as the DB owner in a deploy step");
+} else {
+  const ran = await db.migrate();
+  if (ran.length) console.log(`⟦ migrations applied ⟧ ${ran.join(", ")}`);
+}
 // Recover incidents stranded by a prior crash, expire old sessions, then sweep periodically.
 await store.reapStaleApproving(reapMs).catch(() => {});
 await store.reapStaleIngesting(reapMs).catch(() => {});
@@ -474,7 +486,17 @@ reaper.unref();
 await store.purgeExpiredIncidents().catch(() => {});
 const purger = setInterval(() => { store.purgeExpiredIncidents().catch(() => {}); }, 3600_000);
 purger.unref();
-server.listen(PORT, "127.0.0.1", () => {
+// Raptor connectivity preflight (live mode only): prove the key reaches live governance, loudly warn
+// if it's set but broken (every incident would otherwise silently fail closed). authorize is read-only.
+if (live) {
+  try {
+    await gov.authorize(operation || "soc.contain", { target: "boot-preflight", severity: "low", provider: "veriark-soc" });
+    console.log("⟦ Raptor ⟧ live governance reachable ✓");
+  } catch (e) {
+    console.warn(`⟦ Raptor ⟧ WARNING: RAPTOR_API_KEY is set but authorize failed — incidents will fail closed until fixed: ${e.message}`);
+  }
+}
+server.listen(PORT, HOST, () => {
   console.log(`\n⟦ Veriark SOC console ⟧ ${live ? "LIVE — governing via " + baseUrl : "STUB — no RAPTOR_API_KEY"}`);
   console.log(`  persistent · multi-tenant · operator-authed · open  http://localhost:${PORT}\n`);
 });

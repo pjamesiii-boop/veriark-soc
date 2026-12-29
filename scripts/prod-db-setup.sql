@@ -1,0 +1,21 @@
+-- Run ONCE by a DB admin (superuser/owner) against the PRODUCTION Veriark SOC database.
+-- Creates the app's NON-BYPASSING role. Connecting the app as this role ACTIVATES the Phase-5 RLS,
+-- which is dormant under a superuser/owner connection. The app connects via VERIARK_SOC_DB.
+--
+-- This role gets DML only (no DDL): migrations run separately as the owner (`npm run migrate`), then the
+-- app boots with SOC_SKIP_MIGRATE=1 connected as this role.
+
+DO $$ BEGIN
+  IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'veriark_soc_app') THEN
+    CREATE ROLE veriark_soc_app NOSUPERUSER NOBYPASSRLS LOGIN;
+  END IF;
+END $$;
+
+-- Set a real password out-of-band (do not commit it):
+--   ALTER ROLE veriark_soc_app PASSWORD '<strong-random>';
+
+GRANT USAGE ON SCHEMA public TO veriark_soc_app;
+GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO veriark_soc_app;
+GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO veriark_soc_app;
+ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO veriark_soc_app;
+ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT USAGE, SELECT ON SEQUENCES TO veriark_soc_app;
