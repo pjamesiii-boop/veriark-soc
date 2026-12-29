@@ -1,0 +1,480 @@
+// Veriark SOC console + API — the managed-security interface.
+// Phase 1: persistent + multi-tenant.  Phase 2: real alert intake (token-authed webhook + normalizer).
+// Phase 3: OPERATORS — analyst identities + login/sessions (the console now requires an authenticated
+// Veriark SOC analyst), a role-based EARNED-AUTONOMY ladder gating which analyst may approve which
+// severity, and a QA sign-off gate (a lead signs off a work product, separation-of-duties enforced).
+//
+//   RAPTOR_API_KEY=rpt_… SOC_OPERATION=process_stop npm run serve   → governs LIVE via Raptor
+//   npm run serve                                                   → stub governor (no key)
+
+import http from "node:http";
+import { readFile } from "node:fs/promises";
+import { fileURLToPath } from "node:url";
+import { dirname, join, extname, normalize } from "node:path";
+import { randomUUID } from "node:crypto";
+import { RaptorClient } from "./raptor.js";
+import { SOCEngine } from "./soc.js";
+import { MockSensor } from "./sensor.js";
+import { EvidencePackage } from "./evidence.js";
+import { Db } from "./db.js";
+import { IncidentStore } from "./store.js";
+import { slaState } from "./sla.js";
+import { normalize as normalizeAlert } from "./normalize.js";
+import { buildReport, renderReportHTML } from "./report.js";
+import { TRUST_FLOOR } from "./trust-floor.js";
+import { verifyPassword, newSessionToken, sessionTokenHash, canApprove, minRoleFor, canQA, MAX_PASSWORD_LEN } from "./auth.js";
+
+const __dir = dirname(fileURLToPath(import.meta.url));
+const PUB = join(__dir, "..", "public");
+const PORT = Number(process.env.PORT || 8900);
+
+const baseUrl = process.env.RAPTOR_BASE_URL || "https://raptor.harpyits.com";
+const apiKey = process.env.RAPTOR_API_KEY || "";
+const operation = process.env.SOC_OPERATION || undefined;
+const reapMs = Number(process.env.SOC_APPROVING_TIMEOUT_MS || 120_000);
+const SESSION_TTL_S = 7 * 24 * 3600;
+
+class StubGov {
+  async authorize(op, attrs) { return { operation: op, allowed: true, reason: "[STUB] policy allows (demo)", correlationId: `stub-${attrs.target}`, recourse: [] }; }
+  async ingestEvents() {}
+}
+
+const live = Boolean(apiKey);
+const gov = live ? new RaptorClient({ baseUrl, apiKey }) : new StubGov();
+const eng = new SOCEngine({ gov, sensor: new MockSensor(), ledgerEnabled: live, product: "veriark-soc", operation });
+
+const db = new Db();
+const store = new IncidentStore(db);
+
+const SCENARIOS = [
+  { summary: "C2 beacon from a finance workstation to a known-bad host", target: "WS-FIN-07", severity: "critical", rule: "C2 beacon to 185.220.x.x", sources: ["EDR detection #4471", "threat-intel: 185.220.x.x (C2)"] },
+  { summary: "Credential-stuffing burst against the VPN gateway", target: "VPN-GW-02", severity: "high", rule: "Auth: 240 failed logins / 5 min", sources: ["SIEM auth events", "GeoIP anomaly: 6 countries"] },
+  { summary: "Ransomware pre-stage: shadow-copy deletion on a file server", target: "SRV-FILES-11", severity: "critical", rule: "vssadmin delete shadows", sources: ["EDR process tree", "behavioral: encryptor pattern"] },
+  { summary: "Data-staging to an unsanctioned cloud bucket", target: "WS-HR-23", severity: "medium", rule: "Large egress to unknown S3", sources: ["DLP egress monitor", "netflow spike 4.2 GB"] },
+];
+let seq = 0;
+function sampleAlert() {
+  const s = SCENARIOS[seq++ % SCENARIOS.length];
+  return { id: `sim-${randomUUID()}`, description: s.summary, host: s.target, severity: s.severity, rule_name: s.rule, sources: s.sources, detected_at: new Date().toISOString() };
+}
+
+const toIso = (d) => new Date(d).toISOString();
+
+function rowToView(row) {
+  let evidence = null;
+  if (row.evidence) {
+    const ev = new EvidencePackage(row.evidence.content);
+    ev.anchored = row.evidence.anchored;
+    ev.anchorNote = row.evidence.anchorNote ?? "";
+    evidence = { hash: ev.hash, storedHash: row.evidence.hash, anchored: ev.anchored, anchorNote: ev.anchorNote, verified: ev.hash === row.evidence.hash, content: ev.content };
+  }
+  return {
+    id: row.id, ref: row.ref, execId: row.exec_id, operation: row.operation, status: row.status,
+    incident: { id: row.ref, summary: row.summary, target: row.target, severity: row.severity, detectedAt: row.detected_at, rule: row.rule, sources: row.sources ?? [], source: row.source, externalId: row.external_id },
+    decision: row.decision, approval: row.approval, action: row.action, evidence,
+    qa: row.qa ?? null, approverId: row.approver_analyst_id ?? null,
+    sla: { dueAt: row.sla_due_at, state: slaState(row) },
+  };
+}
+
+function rowToState(row) {
+  return {
+    execId: row.exec_id, operation: row.operation, status: "held",
+    incident: { id: row.ref, summary: row.summary, target: row.target, severity: row.severity, detectedAt: toIso(row.detected_at), rule: row.rule, sources: row.sources ?? [] },
+    decision: row.decision, approval: row.approval ?? null, action: row.action ?? null,
+  };
+}
+
+async function createGovernedIncident(inst, canonical) {
+  const execId = randomUUID();
+  const op = operation || "soc.contain";
+  const { row, created } = await store.createIngested(inst.id, canonical, execId, op);
+  if (!created) return { row, created: false };
+  try {
+    const incident = { id: row.ref, summary: row.summary, target: row.target, severity: row.severity, rule: row.rule, detectedAt: toIso(row.detected_at), sources: row.sources ?? [] };
+    const state = await eng.handle(incident, { execId });
+    const updated = await store.applyDecision(inst.id, row.id, state);
+    return { row: updated ?? (await store.get(inst.id, row.id)), created: true };
+  } catch (e) {
+    await store.setStatus(inst.id, row.id, "failed").catch(() => {});
+    throw e;
+  }
+}
+
+function sendJSON(res, code, obj) { res.writeHead(code, { "content-type": "application/json" }); res.end(JSON.stringify(obj)); }
+const publicAnalyst = (a) => ({ id: a.id, username: a.username, displayName: a.display_name, role: a.role });
+
+function parseCookies(req) {
+  const h = req.headers.cookie; const out = {};
+  if (h) for (const part of h.split(";")) { const i = part.indexOf("="); if (i > 0) out[part.slice(0, i).trim()] = decodeURIComponent(part.slice(i + 1).trim()); }
+  return out;
+}
+async function currentAnalyst(req) {
+  const tok = parseCookies(req)["vsoc_session"];
+  if (!tok) return null;
+  return store.getSessionAnalyst(sessionTokenHash(tok));
+}
+
+const MIME = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".svg": "image/svg+xml", ".ico": "image/x-icon" };
+async function serveStatic(res, urlPath) {
+  const rel = urlPath === "/" ? "/index.html" : urlPath === "/portal" ? "/portal.html" : urlPath === "/trust" ? "/trust.html" : urlPath;
+  const file = normalize(join(PUB, rel));
+  if (!file.startsWith(PUB)) return sendJSON(res, 403, { error: "forbidden" });
+  try {
+    const buf = await readFile(file);
+    res.writeHead(200, { "content-type": MIME[extname(file)] || "application/octet-stream" });
+    res.end(buf);
+  } catch { sendJSON(res, 404, { error: "not found" }); }
+}
+
+const MAX_BODY_BYTES = 256 * 1024;
+async function body(req) {
+  const chunks = [];
+  let total = 0;
+  for await (const c of req) {
+    total += c.length;
+    if (total > MAX_BODY_BYTES) { const e = new Error("request body too large"); e.httpStatus = 413; throw e; }
+    chunks.push(c);
+  }
+  const s = Buffer.concat(chunks).toString();
+  if (!s) return {};
+  try { return JSON.parse(s); }
+  catch { const e = new Error("invalid JSON body"); e.httpStatus = 400; throw e; }
+}
+
+// Session cookie — add Secure in prod (behind TLS). Local http dev omits it so the cookie still sets.
+const cookieSecure = (req) => process.env.SOC_COOKIE_SECURE === "1" || req.headers["x-forwarded-proto"] === "https";
+// Expected same-origin for the CSRF check — derived from the REAL request host (not a localhost
+// constant), so it holds behind TLS/proxy in prod. A same-origin browser POST sends Origin == this.
+const expectedOrigin = (req) => `${req.headers["x-forwarded-proto"] || "http"}://${req.headers.host || `localhost:${PORT}`}`;
+const setSessionCookie = (res, req, value, maxAge) =>
+  res.setHeader("Set-Cookie", `vsoc_session=${value}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${maxAge}${cookieSecure(req) ? "; Secure" : ""}`);
+
+// Client-portal identity — a SEPARATE cookie + session class from operators (a client session can
+// never drive the operator console and vice-versa).
+const setClientCookie = (res, req, value, maxAge) =>
+  res.setHeader("Set-Cookie", `vsoc_client=${value}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${maxAge}${cookieSecure(req) ? "; Secure" : ""}`);
+const publicClient = (c) => ({ username: c.username, displayName: c.display_name, institution: { name: c.institution_name, slug: c.institution_slug } });
+async function currentClient(req) {
+  const tok = parseCookies(req)["vsoc_client"];
+  if (!tok) return null;
+  return store.getClientSessionUser(sessionTokenHash(tok));
+}
+// Redacted incident view for the client portal — drops internal UUIDs, analyst identities, raw evidence.
+function clientView(row) {
+  const v = rowToView(row);
+  return {
+    id: v.id, ref: v.ref, status: v.status, resolved: v.status === "resolved",
+    incident: { summary: v.incident.summary, target: v.incident.target, severity: v.incident.severity, rule: v.incident.rule, detectedAt: v.incident.detectedAt, source: v.incident.source },
+    governance: v.decision ? { verdict: v.decision.allowed ? "ALLOWED" : "DENIED", reason: v.decision.reason } : null,
+    qa: v.qa ? { signed: true, at: v.qa.at } : null,
+    sla: v.sla,
+  };
+}
+
+// Minimal in-memory login throttle (single process): 5 failures per (ip, username) → 60s lockout.
+const loginAttempts = new Map();
+const loginKey = (req, u) => `${req.socket.remoteAddress}:${u}`;
+const loginBlocked = (k) => { const e = loginAttempts.get(k); return !!(e && e.until > Date.now()); };
+const loginFail = (k) => { const e = loginAttempts.get(k) || { fails: 0, until: 0 }; e.fails++; if (e.fails >= 5) e.until = Date.now() + 60_000; loginAttempts.set(k, e); };
+const loginOk = (k) => loginAttempts.delete(k);
+
+const server = http.createServer(async (req, res) => {
+  const url = new URL(req.url, `http://localhost:${PORT}`);
+  const p = url.pathname;
+  try {
+    // ---- public: config ----
+    if (req.method === "GET" && p === "/api/config") {
+      return sendJSON(res, 200, { live, baseUrl: live ? baseUrl : null, operation: operation || "soc.contain" });
+    }
+    // ---- public: the published trust floor (guarantees, human-gates, data handling, what we will NOT do) ----
+    if (req.method === "GET" && p === "/api/trust-floor") return sendJSON(res, 200, { trustFloor: TRUST_FLOOR });
+
+    // ---- public: operator auth ----
+    if (req.method === "POST" && p === "/api/auth/login") {
+      const b = await body(req);
+      const username = String(b.username ?? "").slice(0, 64);
+      const password = String(b.password ?? "");
+      const key = loginKey(req, username);
+      if (loginBlocked(key)) return sendJSON(res, 429, { error: "too many attempts — try again shortly" });
+      if (password.length > MAX_PASSWORD_LEN) { loginFail(key); return sendJSON(res, 401, { error: "invalid username or password" }); }
+      const a = username ? await store.getAnalystByUsername(username) : null;
+      if (!a || !(await verifyPassword(password, a.password_salt, a.password_hash))) {
+        loginFail(key);
+        return sendJSON(res, 401, { error: "invalid username or password" });
+      }
+      loginOk(key);
+      const { token, hash } = newSessionToken();
+      await store.createSession(hash, a.id, new Date(Date.now() + SESSION_TTL_S * 1000));
+      setSessionCookie(res, req, token, SESSION_TTL_S);
+      return sendJSON(res, 200, { analyst: publicAnalyst(a) });
+    }
+    if (req.method === "POST" && p === "/api/auth/logout") {
+      const tok = parseCookies(req)["vsoc_session"];
+      if (tok) await store.deleteSession(sessionTokenHash(tok));
+      setSessionCookie(res, req, "", 0);
+      return sendJSON(res, 200, { ok: true });
+    }
+    if (req.method === "GET" && p === "/api/auth/me") {
+      const a = await currentAnalyst(req);
+      return sendJSON(res, 200, { analyst: a ? publicAnalyst(a) : null });
+    }
+
+    // ---- machine auth: alert intake webhook (a source, not a logged-in analyst) ----
+    let m = p.match(/^\/api\/institutions\/([^/]+)\/ingest$/);
+    if (req.method === "POST" && m) {
+      const inst = await store.authenticateIngest(m[1], req.headers["x-veriark-ingest-token"]);
+      if (!inst) return sendJSON(res, 401, { error: "invalid or missing ingest token" });
+      const b = await body(req);
+      const source = url.searchParams.get("source") || b.source || "generic";
+      const { row, created } = await createGovernedIncident(inst, normalizeAlert(source, b.alert ?? b));
+      return sendJSON(res, created ? 201 : 200, { incident: rowToView(row), deduplicated: !created });
+    }
+
+    // ---- CLIENT PORTAL (a client-institution user; separate identity + cookie from operators).
+    // Handled BEFORE the operator guard. Data routes derive institution_id from the client SESSION —
+    // never from the request — so a client can only ever see their own institution's incidents. ----
+    if (p.startsWith("/api/portal/")) {
+      if (req.method === "POST" && p === "/api/portal/login") {
+        const b = await body(req);
+        const username = String(b.username ?? "").slice(0, 128);
+        const password = String(b.password ?? "");
+        const key = `client:${loginKey(req, username)}`;
+        if (loginBlocked(key)) return sendJSON(res, 429, { error: "too many attempts — try again shortly" });
+        if (password.length > MAX_PASSWORD_LEN) { loginFail(key); return sendJSON(res, 401, { error: "invalid username or password" }); }
+        const cu = username ? await store.getClientUserByUsername(username) : null;
+        if (!cu || !(await verifyPassword(password, cu.password_salt, cu.password_hash))) { loginFail(key); return sendJSON(res, 401, { error: "invalid username or password" }); }
+        loginOk(key);
+        const { token, hash } = newSessionToken();
+        await store.createClientSession(hash, cu.id, new Date(Date.now() + SESSION_TTL_S * 1000));
+        setClientCookie(res, req, token, SESSION_TTL_S);
+        return sendJSON(res, 200, { client: publicClient(await store.getClientSessionUser(hash)) });
+      }
+      if (req.method === "POST" && p === "/api/portal/logout") {
+        const tok = parseCookies(req)["vsoc_client"];
+        if (tok) await store.deleteClientSession(sessionTokenHash(tok));
+        setClientCookie(res, req, "", 0);
+        return sendJSON(res, 200, { ok: true });
+      }
+      if (req.method === "GET" && p === "/api/portal/me") {
+        const c = await currentClient(req);
+        return sendJSON(res, 200, { client: c ? publicClient(c) : null });
+      }
+      // every remaining portal route requires a client session
+      const client = await currentClient(req);
+      if (!client) return sendJSON(res, 401, { error: "authentication required" });
+      if (req.method !== "GET") { const o = req.headers.origin; if (o && o !== expectedOrigin(req)) return sendJSON(res, 403, { error: "cross-origin request refused" }); }
+
+      if (req.method === "GET" && p === "/api/portal/engagement") {
+        return sendJSON(res, 200, { engagement: await store.getEngagement(client.institution_id), trustFloor: TRUST_FLOOR });
+      }
+      if (req.method === "GET" && p === "/api/portal/incidents") {
+        const rows = await store.clientListIncidents(client.institution_id);
+        await store.logAccess({ institutionId: client.institution_id, actorKind: "client", actor: client.username, action: "listed" }).catch(() => {});
+        return sendJSON(res, 200, { incidents: rows.map(clientView), institution: { name: client.institution_name, slug: client.institution_slug } });
+      }
+      const mm = p.match(/^\/api\/portal\/incidents\/([^/]+)\/report(\.html)?$/);
+      if (req.method === "GET" && mm) {
+        const row = await store.clientGetIncident(client.institution_id, mm[1]);
+        if (!row) return sendJSON(res, 404, { error: "incident not found" });
+        if (row.status !== "resolved") return sendJSON(res, 409, { error: "no evidence package yet — this incident is not resolved" });
+        await store.logAccess({ institutionId: client.institution_id, actorKind: "client", actor: client.username, incidentId: row.id, action: "viewed_report" }).catch(() => {});
+        const report = buildReport({ name: client.institution_name, slug: client.institution_slug }, row, { redact: true });
+        if (mm[2] === ".html") { res.writeHead(200, { "content-type": "text/html; charset=utf-8" }); return res.end(renderReportHTML(report)); }
+        return sendJSON(res, 200, { report });
+      }
+      return sendJSON(res, 404, { error: "not found" });
+    }
+
+    // ---- OPERATOR CONSOLE. Public API paths (config, auth, ingest) already returned above, so ANY
+    // remaining /api/ path requires an authenticated analyst — allow-list + deny-all, so a future
+    // route is authed BY DEFAULT rather than fail-open. ----
+    const isApi = p.startsWith("/api/");
+    const analyst = isApi ? await currentAnalyst(req) : null;
+    if (isApi && !analyst) return sendJSON(res, 401, { error: "authentication required" });
+    // CSRF defense-in-depth atop SameSite=Strict: refuse a cross-origin state-changing request.
+    if (isApi && req.method !== "GET") {
+      const origin = req.headers.origin;
+      if (origin && origin !== expectedOrigin(req)) return sendJSON(res, 403, { error: "cross-origin request refused" });
+    }
+
+    if (p === "/api/institutions") {
+      if (req.method === "GET") return sendJSON(res, 200, { institutions: await store.listInstitutions() });
+      if (req.method === "POST") {
+        if (analyst.role !== "lead") return sendJSON(res, 403, { error: "only a lead can add a client institution" });
+        const b = await body(req);
+        if (!b.name || !b.slug) return sendJSON(res, 400, { error: "name and slug required" });
+        return sendJSON(res, 200, { institution: await store.createInstitution({ name: b.name, slug: b.slug, raptorTenant: b.raptorTenant ?? null }) });
+      }
+    }
+
+    if (p === "/api/analysts") {
+      if (req.method === "GET") return sendJSON(res, 200, { analysts: await store.listAnalysts(), me: publicAnalyst(analyst) });
+    }
+    m = p.match(/^\/api\/analysts\/([^/]+)\/role$/);
+    if (req.method === "POST" && m) {
+      if (analyst.role !== "lead") return sendJSON(res, 403, { error: "only a lead can change an analyst's role (the earned-autonomy ladder)" });
+      const b = await body(req);
+      if (!["junior", "senior", "lead"].includes(b.role)) return sendJSON(res, 400, { error: "role must be junior, senior, or lead" });
+      let updated;
+      try { updated = await store.setAnalystRole(m[1], b.role); }
+      catch (e) { if (e.code === "LAST_LEAD") return sendJSON(res, 409, { error: "cannot demote the last lead — promote another lead first" }); throw e; }
+      if (!updated) return sendJSON(res, 404, { error: "analyst not found" });
+      // audit the privilege change to Raptor's append-only ledger
+      await gov.ingestEvents("veriark-soc", randomUUID(), [
+        { event_type: "analyst_role_change", event_payload: { actor: analyst.username, subject: updated.username, new_role: updated.role }, idempotency_key: `role:${updated.id}:${updated.role}:${Date.now()}` },
+      ]).catch(() => {});
+      return sendJSON(res, 200, { analyst: publicAnalyst(updated) });
+    }
+
+    // Phase 6: per-engagement DPA terms (set at onboarding) + least-privilege access-log review
+    m = p.match(/^\/api\/institutions\/([^/]+)\/engagement$/);
+    if (m) {
+      const inst = await store.getInstitutionBySlug(m[1]);
+      if (!inst) return sendJSON(res, 404, { error: `unknown institution "${m[1]}"` });
+      if (req.method === "GET") return sendJSON(res, 200, { engagement: await store.getEngagement(inst.id) });
+      if (req.method === "POST") {
+        if (analyst.role !== "lead") return sendJSON(res, 403, { error: "only a lead can set engagement / DPA terms" });
+        const b = await body(req);
+        // Guard the DESTRUCTIVE knob: an unvalidated retention could, on the next purge sweep,
+        // irreversibly delete a tenant's incidents. Require a sane integer window.
+        if (b.retentionDays !== undefined && b.retentionDays !== null &&
+            (!Number.isInteger(b.retentionDays) || b.retentionDays < 7 || b.retentionDays > 3650)) {
+          return sendJSON(res, 400, { error: "retentionDays must be an integer between 7 and 3650 (days)" });
+        }
+        const updated = await store.setEngagement(m[1], { dataResidency: b.dataResidency, accessScope: b.accessScope, retentionDays: b.retentionDays, dpaVersion: b.dpaVersion });
+        if (!updated) return sendJSON(res, 404, { error: "institution not found" });
+        await store.logAccess({ institutionId: inst.id, actorKind: "analyst", actor: analyst.username, action: "engagement_set", detail: b.dpaVersion ? `DPA ${b.dpaVersion}` : "terms updated" }).catch(() => {});
+        return sendJSON(res, 200, { engagement: updated });
+      }
+    }
+    m = p.match(/^\/api\/institutions\/([^/]+)\/access-log$/);
+    if (req.method === "GET" && m) {
+      const inst = await store.getInstitutionBySlug(m[1]);
+      if (!inst) return sendJSON(res, 404, { error: `unknown institution "${m[1]}"` });
+      if (analyst.role !== "lead") return sendJSON(res, 403, { error: "only a lead can review the access log" });
+      return sendJSON(res, 200, { accessLog: await store.listAccessLog(inst.id, url.searchParams.get("limit")) });
+    }
+
+    // tenant-scoped incident routes
+    m = p.match(/^\/api\/institutions\/([^/]+)\/incidents$/);
+    if (m) {
+      const inst = await store.getInstitutionBySlug(m[1]);
+      if (!inst) return sendJSON(res, 404, { error: `unknown institution "${m[1]}"` });
+      if (req.method === "GET") {
+        const rows = await store.list(inst.id, { status: url.searchParams.get("status") || undefined });
+        return sendJSON(res, 200, { incidents: rows.map(rowToView) });
+      }
+      if (req.method === "POST") {
+        const { row } = await createGovernedIncident(inst, normalizeAlert("generic", sampleAlert()));
+        return sendJSON(res, 200, { incident: rowToView(row) });
+      }
+    }
+
+    // evidence-grade incident report (the client deliverable) — JSON or a standalone HTML document
+    m = p.match(/^\/api\/institutions\/([^/]+)\/incidents\/([^/]+)\/report(\.html)?$/);
+    if (req.method === "GET" && m) {
+      const inst = await store.getInstitutionBySlug(m[1]);
+      if (!inst) return sendJSON(res, 404, { error: `unknown institution "${m[1]}"` });
+      const row = await store.get(inst.id, m[2]);
+      if (!row) return sendJSON(res, 404, { error: "incident not found" });
+      if (row.status !== "resolved") return sendJSON(res, 409, { error: "no evidence package yet — the incident is not resolved" });
+      await store.logAccess({ institutionId: inst.id, actorKind: "analyst", actor: analyst.username, incidentId: row.id, action: "viewed_report" }).catch(() => {});
+      const report = buildReport(inst, row);
+      if (m[3] === ".html") { res.writeHead(200, { "content-type": "text/html; charset=utf-8" }); return res.end(renderReportHTML(report)); }
+      return sendJSON(res, 200, { report });
+    }
+
+    // QA sign-off (a lead, not the approver) — append-only attestation referencing the evidence hash
+    m = p.match(/^\/api\/institutions\/([^/]+)\/incidents\/([^/]+)\/qa$/);
+    if (req.method === "POST" && m) {
+      const inst = await store.getInstitutionBySlug(m[1]);
+      if (!inst) return sendJSON(res, 404, { error: `unknown institution "${m[1]}"` });
+      const row = await store.get(inst.id, m[2]);
+      if (!row) return sendJSON(res, 404, { error: "incident not found" });
+      if (!canQA(analyst, row)) {
+        const why = analyst.role !== "lead" ? "QA sign-off requires a lead"
+          : row.status !== "resolved" ? "only a contained (resolved) incident can be QA-signed"
+          : row.qa ? "already QA-signed"
+          : "separation of duties: the approver cannot also QA-sign their own work";
+        return sendJSON(res, 403, { error: why });
+      }
+      const updated = await store.qaSignoff(inst.id, m[2], analyst);
+      if (!updated) return sendJSON(res, 409, { error: "could not QA-sign (state changed)" });
+      await gov.ingestEvents("veriark-soc", updated.exec_id, [
+        { event_type: "qa_signoff", event_payload: { reviewer: analyst.username, evidence_hash: updated.evidence?.hash }, idempotency_key: `${updated.exec_id}:qa_signoff` },
+      ]).catch(() => {});
+      return sendJSON(res, 200, { incident: rowToView(updated) });
+    }
+
+    // approve / reject
+    m = p.match(/^\/api\/institutions\/([^/]+)\/incidents\/([^/]+)\/(approve|reject)$/);
+    if (req.method === "POST" && m) {
+      const inst = await store.getInstitutionBySlug(m[1]);
+      if (!inst) return sendJSON(res, 404, { error: `unknown institution "${m[1]}"` });
+      const id = m[2];
+
+      if (m[3] === "reject") {
+        const row = await store.get(inst.id, id);
+        if (!row) return sendJSON(res, 404, { error: "incident not found" });
+        if (row.status !== "held") return sendJSON(res, 409, { error: `incident is "${row.status}", not held` });
+        return sendJSON(res, 200, { incident: rowToView(await store.setStatus(inst.id, id, "rejected")) });
+      }
+
+      const row0 = await store.get(inst.id, id);
+      if (!row0) return sendJSON(res, 404, { error: "incident not found" });
+      if (row0.status !== "held") return sendJSON(res, 409, { error: `incident is "${row0.status}", not held (already in progress or closed)` });
+      // EARNED-AUTONOMY LADDER: a junior cannot authorize a critical containment, etc. Checked before
+      // the claim so a blocked analyst never burns a claim — the incident stays held for a higher role.
+      if (!canApprove(analyst.role, row0.severity)) {
+        return sendJSON(res, 403, { error: `approving a ${row0.severity} containment requires a ${minRoleFor(row0.severity)} — your role is ${analyst.role}`, requiresRole: minRoleFor(row0.severity) });
+      }
+
+      const claimed = await store.claim(inst.id, id);
+      if (!claimed) {
+        const row = await store.get(inst.id, id);
+        return sendJSON(res, 409, { error: `incident is "${row ? row.status : "gone"}", not held (already in progress or closed)` });
+      }
+      const state = rowToState(claimed);
+      try {
+        await eng.approve(state, analyst.username);
+        return sendJSON(res, 200, { incident: rowToView(await store.update(inst.id, id, state, analyst.id)) });
+      } catch (e) {
+        if (state.status === "resolved" || state.status === "failed" || state.action) {
+          await store.update(inst.id, id, state, analyst.id);
+        } else {
+          await store.setStatus(inst.id, id, "held");
+        }
+        return sendJSON(res, 200, { incident: rowToView(await store.get(inst.id, id)), error: e.message });
+      }
+    }
+
+    if (req.method === "GET") return serveStatic(res, p);
+    sendJSON(res, 405, { error: "method not allowed" });
+  } catch (e) {
+    sendJSON(res, e.httpStatus || 500, { error: e.message });
+  }
+});
+
+const ran = await db.migrate();
+if (ran.length) console.log(`⟦ migrations applied ⟧ ${ran.join(", ")}`);
+// Recover incidents stranded by a prior crash, expire old sessions, then sweep periodically.
+await store.reapStaleApproving(reapMs).catch(() => {});
+await store.reapStaleIngesting(reapMs).catch(() => {});
+await store.reapExpiredSessions().catch(() => {});
+await store.reapExpiredClientSessions().catch(() => {});
+const reaper = setInterval(() => {
+  store.reapStaleApproving(reapMs).catch(() => {});
+  store.reapStaleIngesting(reapMs).catch(() => {});
+  store.reapExpiredSessions().catch(() => {});
+  store.reapExpiredClientSessions().catch(() => {});
+}, 60_000);
+reaper.unref();
+// Retention: purge incidents past each institution's contracted window (logged). On boot + hourly.
+await store.purgeExpiredIncidents().catch(() => {});
+const purger = setInterval(() => { store.purgeExpiredIncidents().catch(() => {}); }, 3600_000);
+purger.unref();
+server.listen(PORT, "127.0.0.1", () => {
+  console.log(`\n⟦ Veriark SOC console ⟧ ${live ? "LIVE — governing via " + baseUrl : "STUB — no RAPTOR_API_KEY"}`);
+  console.log(`  persistent · multi-tenant · operator-authed · open  http://localhost:${PORT}\n`);
+});

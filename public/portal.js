@@ -1,0 +1,89 @@
+const $ = (s, r = document) => r.querySelector(s);
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+
+let me = null;
+
+async function api(method, path, body) {
+  const r = await fetch(path, { method, credentials: "same-origin", headers: { "content-type": "application/json" }, body: body ? JSON.stringify(body) : undefined });
+  return { status: r.status, body: await r.json().catch(() => ({})) };
+}
+
+async function boot() {
+  me = (await api("GET", "/api/portal/me")).body.client;
+  if (!me) return showLogin();
+  $("#loginOverlay").hidden = true;
+  $("#whoName").textContent = me.displayName;
+  $("#whoInst").textContent = me.institution.name;
+  $("#who").hidden = false;
+  $("#logout").onclick = async () => { await api("POST", "/api/portal/logout"); location.reload(); };
+  await load();
+  await loadCommitments();
+}
+
+async function loadCommitments() {
+  const d = (await api("GET", "/api/portal/engagement")).body;
+  const e = d.engagement, tf = d.trustFloor;
+  if (!e) return;
+  const el = $("#commit");
+  el.hidden = false;
+  const dpa = e.dpa_version ? `${esc(e.dpa_version)} · accepted ${e.dpa_accepted_at ? new Date(e.dpa_accepted_at).toLocaleDateString() : "—"}` : "not on file";
+  el.innerHTML = `
+    <h2>Your data handling</h2>
+    <div class="terms">
+      <div><span>Data residency</span><b>${esc(e.data_residency)}</b></div>
+      <div><span>Access scope</span><b>${esc(e.access_scope)}</b></div>
+      <div><span>Retention</span><b>${esc(e.retention_days)} days, then purged</b></div>
+      <div><span>Data-processing agreement</span><b>${dpa}</b></div>
+    </div>
+    <h2 style="margin-top:22px">What Veriark will not do</h2>
+    <ul>${(tf.willNotDo || []).map((x) => `<li>${esc(x)}</li>`).join("")}</ul>
+    <p class="muted"><a href="/trust" target="_blank" rel="noopener">Read the full published trust floor ↗</a> — ${esc(tf.note)}</p>`;
+}
+
+function showLogin() {
+  $("#who").hidden = true;
+  $("#loginOverlay").hidden = false;
+  $("#loginForm").onsubmit = async (e) => {
+    e.preventDefault();
+    const btn = $("#loginBtn"); btn.disabled = true; btn.textContent = "Signing in…";
+    const r = await api("POST", "/api/portal/login", { username: $("#u").value, password: $("#pw").value });
+    if (r.status === 200) { location.reload(); return; }
+    const err = $("#loginErr"); err.hidden = false; err.textContent = r.body.error || "Sign-in failed";
+    btn.disabled = false; btn.textContent = "Sign in";
+  };
+  $("#u").focus();
+}
+
+const STATUS = {
+  resolved: ["b-resolved", "Resolved — contained"], held: ["b-held", "In progress"],
+  approving: ["b-held", "In progress"], ingesting: ["b-held", "Received"],
+  denied: ["b-other", "Blocked by policy"], rejected: ["b-other", "No action taken"], failed: ["b-other", "Needs review"],
+};
+function badge(st) { const [c, t] = STATUS[st] || ["b-other", st]; return `<span class="badge ${c}">${esc(t)}</span>`; }
+const fmtDate = (d) => { try { return new Date(d).toLocaleString(); } catch { return String(d); } };
+
+async function load() {
+  const d = (await api("GET", "/api/portal/incidents")).body;
+  $("#head").textContent = `Your security incidents — ${d.institution ? d.institution.name : ""}`;
+  const list = $("#list");
+  const incidents = d.incidents || [];
+  if (!incidents.length) {
+    list.innerHTML = `<div class="empty"><div class="eh">No incidents on record</div><div>Your environment is quiet. When Veriark handles a security event for you, it will appear here with a verifiable report.</div></div>`;
+    return;
+  }
+  list.innerHTML = incidents.map((i) => `
+    <div class="inc">
+      <span class="sev ${esc(i.incident.severity)}" aria-hidden="true"></span>
+      <div>
+        <div class="t">${esc(i.incident.summary)}</div>
+        <div class="m">${esc(i.ref)} · ${esc(i.incident.target)} · ${esc(i.incident.severity)} · ${esc(fmtDate(i.incident.detectedAt))}</div>
+      </div>
+      <div class="r">
+        ${badge(i.status)}
+        ${i.qa && i.qa.signed ? `<span class="qa">✓ QA-signed</span>` : ""}
+        ${i.resolved ? `<a class="btn primary" style="padding:6px 12px" href="/api/portal/incidents/${esc(i.id)}/report.html" target="_blank" rel="noopener">View evidence report ↗</a>` : ""}
+      </div>
+    </div>`).join("");
+}
+
+boot();

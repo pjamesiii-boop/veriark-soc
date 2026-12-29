@@ -1,0 +1,112 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Veriark — Governed Incident Response · Evidence Package</title>
+<style>
+  :root{
+    --navy:#0b1f3a; --navy2:#12325c; --ink:#1a2230; --muted:#5b6678;
+    --line:#e5e9f0; --bg:#f4f6fa; --orange:#e4621f; --green:#0f8a4d; --card:#fff;
+    --mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--ink);
+    font:15px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif}
+  .wrap{max-width:860px;margin:0 auto;padding:32px 20px 64px}
+  header{background:linear-gradient(135deg,var(--navy),var(--navy2));color:#fff;border-radius:14px;
+    padding:28px 32px;box-shadow:0 8px 30px rgba(11,31,58,.18)}
+  header .k{letter-spacing:.14em;font-size:12px;color:#9fb4d4;text-transform:uppercase}
+  header h1{margin:6px 0 4px;font-size:24px;font-weight:700}
+  header p{margin:0;color:#c9d6ea;font-size:14px}
+  .badge{display:inline-flex;align-items:center;gap:8px;background:rgba(15,138,77,.14);
+    color:#8ff0bf;border:1px solid rgba(143,240,191,.35);padding:6px 12px;border-radius:999px;
+    font-size:13px;font-weight:600;margin-top:14px}
+  .dot{width:8px;height:8px;border-radius:50%;background:#2ee08a;box-shadow:0 0 10px #2ee08a}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:22px 24px;margin-top:18px}
+  .card h2{margin:0 0 14px;font-size:13px;letter-spacing:.1em;text-transform:uppercase;color:var(--orange)}
+  .row{display:flex;justify-content:space-between;gap:16px;padding:7px 0;border-bottom:1px dashed var(--line)}
+  .row:last-child{border-bottom:0}
+  .row .l{color:var(--muted)} .row .v{text-align:right;font-weight:600}
+  .verdict{display:inline-block;padding:3px 10px;border-radius:6px;font-weight:700;font-size:13px}
+  .allow{background:rgba(15,138,77,.12);color:var(--green)}
+  code,.mono{font-family:var(--mono);font-size:12.5px;color:#243}
+  .chain{list-style:none;margin:0;padding:0}
+  .chain li{display:grid;grid-template-columns:28px 1fr auto;align-items:center;gap:12px;
+    padding:10px 0;border-bottom:1px solid var(--line)}
+  .chain li:last-child{border-bottom:0}
+  .seq{width:28px;height:28px;border-radius:50%;background:var(--navy);color:#fff;display:grid;
+    place-items:center;font-size:12px;font-weight:700}
+  .evt{font-weight:600}
+  .hash{font-family:var(--mono);font-size:11.5px;color:var(--muted)}
+  .link-ok{color:var(--green);font-size:12px;font-weight:700}
+  .note{color:var(--muted);font-size:13px;margin-top:10px}
+  .foot{color:var(--muted);font-size:12.5px;margin-top:26px;text-align:center}
+  .kvsmall{font-family:var(--mono);font-size:11.5px;word-break:break-all}
+  .grid2{display:grid;grid-template-columns:1fr 1fr;gap:10px 28px}
+  @media(max-width:620px){.grid2{grid-template-columns:1fr}.row .v{font-size:13px}}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div class="k">Veriark · Managed Security (SOC) · Governed Incident Response</div>
+    <h1>Evidence Package — Incident INC-2026-0042</h1>
+    <p>Reproducible · human-gated · anchored to an append-only ledger · defensible to a board, auditor, or regulator.</p>
+    <div class="badge"><span class="dot"></span> ANCHORED to Raptor's append-only ledger — chain verified</div>
+  </header>
+
+  <div class="card">
+    <h2>The incident</h2>
+    <div class="row"><span class="l">Detection</span><span class="v">C2 beacon to a known-bad host (185.220.x.x)</span></div>
+    <div class="row"><span class="l">Affected asset</span><span class="v">WS-FIN-07 — finance workstation</span></div>
+    <div class="row"><span class="l">Severity</span><span class="v">Critical</span></div>
+    <div class="row"><span class="l">Sources</span><span class="v">EDR detection #4471 · threat-intel match 185.220.x.x</span></div>
+  </div>
+
+  <div class="card">
+    <h2>Governance — decided by Raptor (production)</h2>
+    <div class="row"><span class="l">Proposed action</span><span class="v">Contain the endpoint (operation <code>process_stop</code>)</span></div>
+    <div class="row"><span class="l">Policy verdict</span><span class="v"><span class="verdict allow">ALLOWED</span> — policy_rule_matched</span></div>
+    <div class="row"><span class="l">Raptor correlation id</span><span class="v kvsmall">702aeb92-0ec9-4ea0-bb57-ae74dc75ba5e</span></div>
+    <p class="note">The verdict came from Raptor's live policy engine — the same path as real enforcement, not a preview.</p>
+  </div>
+
+  <div class="card">
+    <h2>Human authorization (consequential action held until approved)</h2>
+    <div class="row"><span class="l">Status before approval</span><span class="v">HELD — nothing executed</span></div>
+    <div class="row"><span class="l">Approved by</span><span class="v">analyst@veriark</span></div>
+    <div class="row"><span class="l">Approval recorded</span><span class="v">in Raptor <em>before</em> the action ran</span></div>
+    <div class="row"><span class="l">Response performed</span><span class="v">contain WS-FIN-07 (ref mock-ref-WS-FIN-07)</span></div>
+    <p class="note">A consequential action cannot run until Raptor governs it <strong>and</strong> a human approves — and the approval is anchored first, so no action is ever taken that cannot be proven.</p>
+  </div>
+
+  <div class="card">
+    <h2>Chain of custody — 6 events, hash-chained in Raptor's ledger</h2>
+    <ul class="chain">
+      <li><span class="seq">1</span><span><span class="evt">alert_received</span><br><span class="hash">a0caba8175d030b4…</span></span><span class="hash">genesis</span></li>
+      <li><span class="seq">2</span><span><span class="evt">governance_decision</span><br><span class="hash">9737c21e5d814fd4…</span></span><span class="link-ok">↳ link ✓</span></li>
+      <li><span class="seq">3</span><span><span class="evt">action_held</span><br><span class="hash">51871370b6fc13ce…</span></span><span class="link-ok">↳ link ✓</span></li>
+      <li><span class="seq">4</span><span><span class="evt">action_approved</span><br><span class="hash">55a3432cad69dfc4…</span></span><span class="link-ok">↳ link ✓</span></li>
+      <li><span class="seq">5</span><span><span class="evt">action_executed</span><br><span class="hash">682ef5cfee9f9856…</span></span><span class="link-ok">↳ link ✓</span></li>
+      <li><span class="seq">6</span><span><span class="evt">evidence_emitted</span><br><span class="hash">61fe59756b019128…</span></span><span class="link-ok">↳ link ✓</span></li>
+    </ul>
+    <p class="note">Each event's <code>previous_event_hash</code> equals the prior event's hash — verified by a self-join against the production ledger. Tampering with any step breaks the chain.</p>
+  </div>
+
+  <div class="card">
+    <h2>Integrity</h2>
+    <div class="row"><span class="l">Evidence SHA-256</span><span class="v kvsmall">d998b4b5a4124aa4514fe5d0108d3f527fe65f300bcb48cc54ab8c6c9dc451d5</span></div>
+    <div class="row"><span class="l">Recompute</span><span class="v"><span class="verdict allow">VALID ✓</span></span></div>
+    <div class="row"><span class="l">Anchored</span><span class="v"><span class="verdict allow">YES ✓</span> — chained into Raptor's append-only ledger</span></div>
+    <div class="row"><span class="l">Raptor execution id</span><span class="v kvsmall">d67a4d18-6b63-4aa7-9519-86177978ea81</span></div>
+    <p class="note">The integrity hash above is the exact value recorded in the ledger's <code>evidence_emitted</code> event — so the receipt is bound to the server-side chain, not just this document.</p>
+  </div>
+
+  <div class="foot">
+    Veriark — “we make the evidence the product.” Generated from a live run against production Raptor (raptor.harpyits.com), 2026-12-29.<br>
+    Demo notes: governed operation <code>process_stop</code> (a soc.contain policy would gate the same way); EDR response via a mock sensor.
+  </div>
+</div>
+</body>
+</html>

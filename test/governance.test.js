@@ -1,0 +1,77 @@
+// Phase 6 — data governance. Proves: per-engagement DPA terms, least-privilege access logging, that
+// retention is ENFORCED (a purge past the contracted window, logged), and the trust-floor artifact.
+// Runs against veriark_soc_test5.
+
+import { test, before, beforeEach, after } from "node:test";
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { Db } from "../src/db.js";
+import { IncidentStore } from "../src/store.js";
+import { normalize } from "../src/normalize.js";
+import { TRUST_FLOOR } from "../src/trust-floor.js";
+
+const CONN = process.env.VERIARK_SOC_TEST_DB5 || "postgres:///veriark_soc_test5";
+let db, store;
+before(async () => { db = new Db(CONN); await db.migrate(); store = new IncidentStore(db); });
+beforeEach(async () => { await db.query("TRUNCATE incidents, institutions, analysts, analyst_sessions, client_users, client_sessions, access_log RESTART IDENTITY CASCADE"); });
+after(async () => { await db.close(); });
+
+const canon = (id) => normalize("generic", { id, description: "incident " + id, host: "H", severity: "high" });
+
+test("setEngagement updates terms; dpa_accepted_at set only when a DPA version is provided; COALESCE preserves", async () => {
+  await store.createInstitution({ name: "A", slug: "a" });
+  let e = await store.setEngagement("a", { dataResidency: "Ghana", retentionDays: 90 });
+  assert.equal(e.data_residency, "Ghana");
+  assert.equal(e.retention_days, 90);
+  assert.equal(e.dpa_accepted_at, null, "no DPA version → not accepted yet");
+  e = await store.setEngagement("a", { dpaVersion: "2026.1" });
+  assert.equal(e.dpa_version, "2026.1");
+  assert.ok(e.dpa_accepted_at, "DPA version → accepted timestamp set");
+  assert.equal(e.retention_days, 90, "unspecified field preserved via COALESCE");
+});
+
+test("dpa_accepted_at stamps on a NEW version but not on a re-submit of the same version", async () => {
+  await store.createInstitution({ name: "A", slug: "a" });
+  const e1 = await store.setEngagement("a", { dpaVersion: "2026.1" });
+  const t1 = e1.dpa_accepted_at;
+  assert.ok(t1, "first version → accepted");
+  const e2 = await store.setEngagement("a", { dpaVersion: "2026.1" });
+  assert.equal(new Date(e2.dpa_accepted_at).getTime(), new Date(t1).getTime(), "same version → acceptance NOT re-stamped");
+  const e3 = await store.setEngagement("a", { dpaVersion: "2026.2" });
+  assert.ok(new Date(e3.dpa_accepted_at).getTime() >= new Date(t1).getTime(), "new version → re-stamped");
+});
+
+test("access log records per institution and lists newest-first", async () => {
+  const a = await store.createInstitution({ name: "A", slug: "a" });
+  await store.logAccess({ institutionId: a.id, actorKind: "client", actor: "ciso@a", action: "listed" });
+  await store.logAccess({ institutionId: a.id, actorKind: "analyst", actor: "amina", incidentId: randomUUID(), action: "viewed_report" });
+  const log = await store.listAccessLog(a.id);
+  assert.equal(log.length, 2);
+  assert.equal(log[0].action, "viewed_report", "newest first");
+  assert.equal(log[1].action, "listed");
+  assert.equal(log[0].actor, "amina");
+});
+
+test("retention is ENFORCED: incidents past the window are purged, recent kept, and the purge is logged", async () => {
+  const a = await store.createInstitution({ name: "A", slug: "a" });
+  await store.setEngagement("a", { retentionDays: 30 });
+  const old = await store.createIngested(a.id, canon("old"), randomUUID(), "soc.contain");
+  const recent = await store.createIngested(a.id, canon("recent"), randomUUID(), "soc.contain");
+  await db.query("UPDATE incidents SET created_at = now() - interval '40 days' WHERE id = $1", [old.row.id]);
+
+  const purged = await store.purgeExpiredIncidents();
+  const mine = purged.find((pp) => pp.institutionId === a.id);
+  assert.equal(mine.purged, 1, "one incident past the 30-day window purged");
+  assert.equal(await store.clientGetIncident(a.id, old.row.id), null, "old incident deleted");
+  assert.ok(await store.clientGetIncident(a.id, recent.row.id), "recent incident kept");
+  const log = await store.listAccessLog(a.id);
+  assert.ok(log.find((l) => l.action === "purge" && /30-day/.test(l.detail)), "the purge is logged for review");
+});
+
+test("trust floor is a versioned artifact carrying the honesty refusals", () => {
+  assert.ok(TRUST_FLOOR.version && TRUST_FLOOR.updated);
+  assert.ok(TRUST_FLOOR.guarantees.length && TRUST_FLOOR.humanGates.length && TRUST_FLOOR.dataHandling.length);
+  assert.ok(TRUST_FLOOR.willNotDo.length >= 3);
+  assert.ok(TRUST_FLOOR.willNotDo.some((x) => /court-admissible/i.test(x)), "refuses the court-admissible overclaim");
+  assert.ok(TRUST_FLOOR.willNotDo.some((x) => /certainty|uncertain/i.test(x)), "refuses to overstate certainty");
+});

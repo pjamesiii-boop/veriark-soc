@@ -1,0 +1,247 @@
+const $ = (s, r = document) => r.querySelector(s);
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+
+let me = null; // current analyst { id, username, displayName, role }
+let institutions = [];
+let currentSlug = null;
+let incidents = [];
+let selected = null;
+
+async function api(method, path, body) {
+  const r = await fetch(path, { method, credentials: "same-origin", headers: { "content-type": "application/json" }, body: body ? JSON.stringify(body) : undefined });
+  return { status: r.status, body: await r.json().catch(() => ({})) };
+}
+
+// Earned-autonomy ladder — mirrors src/auth.js (the SERVER enforces; this only reflects it in the UI).
+const RANK = { junior: 1, senior: 2, lead: 3 };
+const NEED = { low: 1, medium: 1, high: 2, critical: 3 };
+const canApprove = (role, sev) => (RANK[role] ?? 0) >= (NEED[String(sev).toLowerCase()] ?? 3);
+const minRoleFor = (sev) => ["junior", "senior", "lead"].find((r) => RANK[r] >= (NEED[String(sev).toLowerCase()] ?? 3)) || "lead";
+
+async function boot() {
+  const who = (await api("GET", "/api/auth/me")).body;
+  me = who.analyst;
+  if (!me) return showLogin();
+  $("#loginOverlay").hidden = true;
+
+  $("#whoName").textContent = me.displayName;
+  const rc = $("#whoRole"); rc.textContent = me.role; rc.className = `rolechip ${me.role}`;
+  $("#who").hidden = false;
+  $("#logout").onclick = async () => { await api("POST", "/api/auth/logout"); location.reload(); };
+
+  const cfg = (await api("GET", "/api/config")).body;
+  const live = $("#live");
+  live.hidden = false;
+  $("#liveTxt").textContent = cfg.live ? "LIVE · governing via Raptor" : "DEMO · stub governor (no key)";
+  if (!cfg.live) live.style.filter = "grayscale(.5)";
+
+  const d = (await api("GET", "/api/institutions")).body;
+  institutions = d.institutions || [];
+  const sel = $("#inst");
+  sel.innerHTML = institutions.map((i) => `<option value="${esc(i.slug)}">${esc(i.name)}</option>`).join("");
+  sel.onchange = () => { currentSlug = sel.value; selected = null; refresh(); };
+
+  $("#simulate").onclick = simulate;
+  if (institutions.length) { currentSlug = institutions[0].slug; await refresh(); } else { $("#list").innerHTML = ""; }
+}
+
+function showLogin() {
+  $("#who").hidden = true;
+  $("#loginOverlay").hidden = false;
+  const form = $("#loginForm");
+  form.onsubmit = async (e) => {
+    e.preventDefault();
+    const btn = $("#loginBtn"); btn.disabled = true; btn.textContent = "Signing in…";
+    const r = await api("POST", "/api/auth/login", { username: $("#u").value, password: $("#pw").value });
+    if (r.status === 200) { location.reload(); return; }
+    const err = $("#loginErr"); err.hidden = false; err.textContent = r.body.error || "Sign-in failed";
+    btn.disabled = false; btn.textContent = "Sign in";
+  };
+  $("#u").focus();
+}
+
+async function refresh() {
+  if (!currentSlug) return;
+  const d = (await api("GET", `/api/institutions/${currentSlug}/incidents`)).body;
+  incidents = d.incidents || [];
+  const inst = institutions.find((i) => i.slug === currentSlug);
+  $("#queueHead").textContent = `Incident queue — ${inst ? inst.name : currentSlug}`;
+  renderQueue();
+  if (selected) { const s = incidents.find((i) => i.id === selected); if (s) renderDetail(s); else showEmpty(); }
+  else showEmpty();
+}
+
+function showEmpty() {
+  const inst = institutions.find((i) => i.slug === currentSlug);
+  const name = inst ? inst.name : "this client";
+  const d = $("#detail");
+  if (!incidents.length) {
+    d.innerHTML = `<div class="empty"><div>
+      <div class="eh">No incidents for ${esc(name)} yet</div>
+      <div class="es">This client's queue is clear. Simulate an incoming alert to watch it flow through
+        governance — authorize, human-gate the consequential action, and emit an anchored evidence package.</div>
+      <button class="btn primary" id="simulate2">⚡ Simulate incoming alert</button></div></div>`;
+    const s2 = $("#simulate2"); if (s2) s2.onclick = simulate;
+  } else {
+    d.innerHTML = `<div class="empty"><div>
+      <div class="eh">${incidents.length} incident${incidents.length === 1 ? "" : "s"} for ${esc(name)}</div>
+      <div class="es">Select an incident from the queue to review its governance decision and evidence.</div></div></div>`;
+  }
+}
+
+const STATUS = {
+  ingesting: ["b-approving", "RECEIVING"],
+  held: ["b-held", "AWAITING APPROVAL"], approving: ["b-approving", "IN PROGRESS"],
+  resolved: ["b-resolved", "CONTAINED"], denied: ["b-denied", "BLOCKED"],
+  rejected: ["b-rejected", "DECLINED"], failed: ["b-denied", "FAILED"],
+};
+function sourceLabel(s) { return ({ crowdstrike: "CrowdStrike Falcon", generic: "Direct / webhook" })[s] || s || "—"; }
+function badge(st) { const [c, t] = STATUS[st] || ["b-rejected", String(st).toUpperCase()]; return `<span class="badge ${c}">${t}</span>`; }
+
+function minsTo(iso) { return Math.round((new Date(iso).getTime() - Date.now()) / 60000); }
+function slaChip(sla) {
+  if (!sla || sla.state === "closed") return "";
+  const m = minsTo(sla.dueAt);
+  const txt = {
+    open: `SLA: on track${m >= 0 ? ` · ${m}m left` : ""}`,
+    due_soon: `SLA: due soon${m >= 0 ? ` · ${m}m left` : ""}`,
+    breached: `SLA: breached${m < 0 ? ` · ${Math.abs(m)}m over` : ""}`,
+    met: "SLA: met in time",
+  }[sla.state] || `SLA: ${esc(sla.state)}`;
+  return `<span class="sla sla-${esc(sla.state)}">${esc(txt)}</span>`;
+}
+
+function renderQueue() {
+  const list = $("#list");
+  if (!incidents.length) { list.innerHTML = ""; return; }
+  list.innerHTML = incidents.map((i) => `
+    <div class="inc ${i.id === selected ? "sel" : ""}" data-id="${i.id}" tabindex="0" role="button" aria-label="Incident ${esc(i.ref)}">
+      <span class="sev ${esc(i.incident.severity)}" aria-hidden="true"></span>
+      <div><div class="t">${esc(i.incident.summary)}</div>
+        <div class="m">${esc(i.ref)} · ${esc(i.incident.target)} · ${esc(i.incident.severity)}${i.incident.source ? " · " + esc(sourceLabel(i.incident.source)) : ""}</div></div>
+      <div class="r">${badge(i.status)}${slaChip(i.sla)}</div>
+    </div>`).join("");
+  for (const el of list.querySelectorAll(".inc")) {
+    const open = () => { selected = el.dataset.id; renderQueue(); renderDetail(incidents.find((i) => i.id === selected)); };
+    el.onclick = open;
+    el.onkeydown = (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); open(); } };
+  }
+}
+
+function govCard(i) {
+  const allowed = i.decision && i.decision.allowed;
+  return `<div class="card"><h3>Governance — decided by Raptor</h3>
+    <div class="kv"><span class="l">Proposed response</span><span class="v">Contain the endpoint <span class="mono">(${esc(i.operation)})</span></span></div>
+    <div class="kv"><span class="l">Policy verdict</span><span class="v"><span class="verdict ${allowed ? "v-allow" : "v-deny"}">${allowed ? "ALLOWED" : "DENIED"}</span> ${esc(i.decision ? i.decision.reason : "")}</span></div>
+    <div class="kv"><span class="l">Raptor correlation id</span><span class="v mono">${esc(i.decision ? i.decision.correlationId : "")}</span></div>
+    <div class="note">The verdict came from Raptor's live policy engine — the same path as real enforcement.</div></div>`;
+}
+
+function evidenceCard(i) {
+  const e = i.evidence; const c = e.content;
+  const chain = (c.chainOfCustody.events || []).map((ev, n) =>
+    `<li><span class="n">${n + 1}</span><span>${esc(ev)}</span><span class="ok">anchored ✓</span></li>`).join("");
+  return `<div class="card flash"><h3>Evidence package — the deliverable</h3>
+    <div class="kv"><span class="l">Response performed</span><span class="v">${esc(i.action.vendor)} → ${esc(i.action.action)} on ${esc(i.action.target)}</span></div>
+    <div class="kv"><span class="l">Approved by</span><span class="v">${esc(c.approval.approver)}</span></div>
+    <div style="margin-top:14px;color:var(--muted);font-size:12px;letter-spacing:.08em;text-transform:uppercase">Chain of custody</div>
+    <ul class="chain">${chain}</ul>
+    <div class="kv" style="margin-top:12px"><span class="l">Integrity (SHA-256)</span><span class="v mono">${esc(e.hash.slice(0, 32))}…</span></div>
+    <div class="kv"><span class="l">Recompute</span><span class="v">${e.verified ? "VALID ✓" : "INVALID ✗"}</span></div>
+    <div class="kv"><span class="l">Raptor execution id</span><span class="v mono">${esc(i.execId)}</span></div>
+    <div style="margin-top:14px">${e.anchored
+      ? `<span class="anchored">● ANCHORED to Raptor's append-only ledger</span>`
+      : `<span class="badge b-denied">NOT ANCHORED — ${esc(e.anchorNote || "")}</span>`}</div>
+    <div style="margin-top:14px"><a class="btn ghost" style="text-decoration:none;display:inline-block" href="/api/institutions/${esc(currentSlug)}/incidents/${esc(i.id)}/report.html" target="_blank" rel="noopener">📄 Open evidence report ↗</a></div></div>`;
+}
+
+// QA sign-off — the Head-of-Delivery gate. Shows the signed attestation, or the sign-off action for an
+// eligible lead, or an honest waiting/why-not state. Separation of duties is enforced server-side.
+function qaCard(i) {
+  if (i.qa) {
+    return `<div class="qa"><h3>QA sign-off — the evidence floor</h3>
+      <div class="qa-signed">✓ QA-signed by ${esc(i.qa.reviewerName || i.qa.reviewer)} · ${esc(new Date(i.qa.at).toLocaleString())}</div>
+      <div class="note" style="margin-top:10px">A lead reviewed this work product against the evidence floor. The sign-off is anchored in Raptor as an append-only attestation — it references the evidence hash and never alters the package.</div></div>`;
+  }
+  const eligible = me.role === "lead" && i.approverId && me.id !== i.approverId;
+  if (eligible) {
+    return `<div class="qa"><h3>QA sign-off — the evidence floor</h3>
+      <div class="note" style="margin-bottom:12px">This work product is contained and anchored but <b>not yet QA-signed</b>. As Head of Delivery, review it against the evidence floor and sign off — it becomes a defensible deliverable for the client's board or auditor.</div>
+      <button class="btn primary" id="qaBtn">✔ QA sign-off</button></div>`;
+  }
+  const why = me.role !== "lead" ? "Awaiting QA sign-off by a lead (Head of Delivery)."
+    : me.id === i.approverId ? "You approved this containment — separation of duties means a different lead must QA-sign it."
+    : "Awaiting QA sign-off by a lead.";
+  return `<div class="qa"><h3>QA sign-off — the evidence floor</h3><div class="note">${esc(why)}</div></div>`;
+}
+
+function renderDetail(i) {
+  if (!i) return showEmpty();
+  const d = $("#detail");
+  let action = "";
+  if (i.status === "held") {
+    const allowed = canApprove(me.role, i.incident.severity);
+    const controls = allowed
+      ? `<div class="actions"><button class="btn primary" id="approve">✔ Approve containment</button><button class="btn danger" id="reject">Decline — take no action</button></div>`
+      : `<div class="gatenote">Approving a <b>${esc(i.incident.severity)}</b> containment requires a <b>${esc(minRoleFor(i.incident.severity))}</b> — your role is <b>${esc(me.role)}</b>. The incident stays held for a higher-level analyst. You can still decline.</div>
+         <div class="actions"><button class="btn danger" id="reject">Decline — take no action</button></div>`;
+    action = `<div class="hold"><div class="big"><span class="pulse" aria-hidden="true"></span> Awaiting human authorization</div>
+      <div class="note" style="margin-top:8px">This containment is consequential. Raptor allowed it, but <b>nothing has run</b> — a SOC analyst must approve. In live mode the approval is recorded in Raptor <b>before</b> the action executes.</div>
+      ${controls}</div>`;
+  } else if (i.status === "approving") {
+    action = `<div class="card"><h3>In progress</h3><div>Approval recorded — containment is executing and the evidence package is being anchored.</div></div>`;
+  } else if (i.status === "resolved") {
+    action = evidenceCard(i) + qaCard(i);
+  } else if (i.status === "denied") {
+    action = `<div class="card"><h3>Blocked by governance</h3><div>Raptor <b>denied</b> this action — the asset was not touched. The incident is recorded.</div></div>`;
+  } else if (i.status === "rejected") {
+    action = `<div class="card"><h3>Declined by analyst</h3><div>The analyst declined the containment. No action taken; the decision is recorded.</div></div>`;
+  } else if (i.status === "failed") {
+    action = `<div class="card"><h3>Action failed / not anchored</h3><div class="mono">${esc(i.evidence ? i.evidence.anchorNote : "")}</div></div>`;
+  }
+
+  d.innerHTML = `
+    <div class="card"><h3>Incident ${esc(i.ref)} ${badge(i.status)} ${slaChip(i.sla)}</h3>
+      <div class="kv"><span class="l">Detection</span><span class="v">${esc(i.incident.rule)}</span></div>
+      <div class="kv"><span class="l">Affected asset</span><span class="v">${esc(i.incident.target)} (${esc(i.incident.severity)})</span></div>
+      <div class="kv"><span class="l">Summary</span><span class="v">${esc(i.incident.summary)}</span></div>
+      <div class="kv"><span class="l">Sources</span><span class="v">${(i.incident.sources || []).map(esc).join(" · ")}</span></div>
+      <div class="kv"><span class="l">Intake source</span><span class="v">${esc(sourceLabel(i.incident.source))}${i.incident.externalId ? ` · <span class="mono">${esc(i.incident.externalId)}</span>` : ""}</span></div>
+    </div>
+    ${govCard(i)}
+    ${action}`;
+
+  const ap = $("#approve");
+  if (ap) ap.onclick = async () => {
+    ap.disabled = true; ap.textContent = "Anchoring approval in Raptor…";
+    const r = await api("POST", `/api/institutions/${currentSlug}/incidents/${i.id}/approve`);
+    await refresh();
+    if (r.body.error) showError(`Could not complete: ${r.body.error}`);
+  };
+  const rj = $("#reject");
+  if (rj) rj.onclick = async () => { await api("POST", `/api/institutions/${currentSlug}/incidents/${i.id}/reject`); await refresh(); };
+  const qb = $("#qaBtn");
+  if (qb) qb.onclick = async () => {
+    qb.disabled = true; qb.textContent = "Signing off…";
+    const r = await api("POST", `/api/institutions/${currentSlug}/incidents/${i.id}/qa`);
+    await refresh();
+    if (r.body.error) showError(`QA sign-off failed: ${r.body.error}`);
+  };
+}
+
+function showError(msg) {
+  const d = $("#detail");
+  const bar = document.createElement("div");
+  bar.className = "inlineerr";
+  bar.textContent = msg;
+  d.prepend(bar);
+}
+
+async function simulate() {
+  if (!currentSlug) return;
+  const r = await api("POST", `/api/institutions/${currentSlug}/incidents`);
+  if (r.body.incident) { selected = r.body.incident.id; await refresh(); }
+  else if (r.body.error) showError(r.body.error);
+}
+
+boot();

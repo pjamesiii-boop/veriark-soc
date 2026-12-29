@@ -1,0 +1,63 @@
+// Thin client for the Raptor governed-AI platform's public API. The Veriark SOC consumes Raptor
+// to GOVERN consequential response actions and to record an incident's chain of custody. Raptor
+// is never embedded — it is a dependency reached over HTTP, like every Veriark/HITS vertical.
+//
+// Contracts (verified against the live platform handlers):
+//   POST /api/authorize      {operation, attributes} -> {allowed, reason, correlation_id, recourse}
+//   POST /api/events/ingest  {product_name, execution_id(UUID), events:[{event_type, event_payload, idempotency_key}]}
+// Auth: Authorization: Bearer <rpt_… API key>.
+
+export class RaptorError extends Error {}
+
+export class RaptorClient {
+  #baseUrl;
+  #apiKey;
+  #fetch;
+
+  constructor({ baseUrl, apiKey = "", fetchImpl = globalThis.fetch } = {}) {
+    if (!baseUrl) throw new RaptorError("RaptorClient: baseUrl required");
+    this.#baseUrl = baseUrl.replace(/\/+$/, "");
+    this.#apiKey = apiKey;
+    this.#fetch = fetchImpl;
+  }
+
+  async #post(path, body) {
+    const res = await this.#fetch(this.#baseUrl + path, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        ...(this.#apiKey ? { authorization: `Bearer ${this.#apiKey}` } : {}),
+      },
+      body: JSON.stringify(body),
+    });
+    const text = await res.text();
+    if (!res.ok) {
+      let detail = text;
+      try { detail = JSON.parse(text).error ?? text; } catch {}
+      throw new RaptorError(`${path}: Raptor returned ${res.status}: ${detail}`);
+    }
+    return text ? JSON.parse(text) : {};
+  }
+
+  // authorize asks Raptor whether an operation is permitted under the tenant's active policy.
+  // The verdict is authoritative (same path as live enforcement), not a preview.
+  async authorize(operation, attributes = {}) {
+    const r = await this.#post("/api/authorize", { operation, attributes });
+    return {
+      operation: r.operation ?? operation,
+      allowed: Boolean(r.allowed),
+      reason: r.reason ?? "",
+      correlationId: r.correlation_id ?? "",
+      recourse: r.recourse ?? [],
+    };
+  }
+
+  // ingestEvents appends chain-of-custody records to Raptor's append-only, hash-chained ledger.
+  async ingestEvents(productName, executionId, events) {
+    await this.#post("/api/events/ingest", {
+      product_name: productName,
+      execution_id: executionId,
+      events,
+    });
+  }
+}

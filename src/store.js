@@ -1,0 +1,398 @@
+// IncidentStore is the ONLY path to incident data, and every method is scoped by institution_id.
+// There is no unscoped read — tenant isolation is a property of this repository (the Phase-1
+// mechanism; see migrations/001_core.sql on why DB-level RLS is deferred to Phase 3). It also owns
+// the at-most-once approval claim, which persistence reintroduces at the row level (two concurrent
+// HTTP approvals would otherwise each load a 'held' row and double-execute).
+
+import { EvidencePackage, canonicalize } from "./evidence.js";
+import { slaDueAt } from "./sla.js";
+import { randomBytes, createHash, timingSafeEqual } from "node:crypto";
+
+const sha256hex = (s) => createHash("sha256").update(s).digest("hex");
+
+export class IncidentStore {
+  constructor(db) { this.db = db; }
+
+  // ---- institutions (tenants) ----
+
+  async createInstitution({ name, slug, raptorTenant = null }) {
+    const token = "vgi_" + randomBytes(24).toString("hex");
+    const r = await this.db.query(
+      `INSERT INTO institutions (name, slug, raptor_tenant, ingest_token_hash) VALUES ($1, $2, $3, $4)
+       ON CONFLICT (slug) DO UPDATE SET name = EXCLUDED.name, raptor_tenant = EXCLUDED.raptor_tenant
+       RETURNING *, (xmax = 0) AS inserted`,
+      [name, slug, raptorTenant, sha256hex(token)]);
+    const row = r.rows[0];
+    // We store only the token's HASH. The plaintext is knowable only at creation; on a conflict
+    // (re-provisioning an existing institution) the stored token is unchanged and we return null.
+    const ingestToken = row.inserted ? token : null;
+    delete row.inserted;
+    return { ...row, ingestToken };
+  }
+
+  // authenticateIngest returns the institution iff the presented ingest token matches its stored
+  // hash (constant-time). This is the intake surface's own machine-auth — distinct from operator/
+  // console auth (Phase 3) — so a source can only post alerts into the institution it was issued for.
+  async authenticateIngest(slug, token) {
+    const inst = await this.getInstitutionBySlug(slug);
+    if (!inst || !inst.ingest_token_hash || !token) return null;
+    const a = Buffer.from(sha256hex(token)), b = Buffer.from(inst.ingest_token_hash);
+    if (a.length !== b.length || !timingSafeEqual(a, b)) return null;
+    return inst;
+  }
+
+  async listInstitutions() {
+    // public shape — never expose ingest_token_hash (a credential-adjacent secret) on an API response
+    return (await this.db.query("SELECT id, name, slug, raptor_tenant, incident_seq, created_at FROM institutions ORDER BY name")).rows;
+  }
+
+  async getInstitutionBySlug(slug) {
+    return (await this.db.query("SELECT * FROM institutions WHERE slug = $1", [slug])).rows[0] ?? null;
+  }
+
+  // ---- incidents (always tenant-scoped) ----
+
+  // saveNew persists a just-governed incident (a SOCEngine state object) under an institution,
+  // assigning a gapless per-institution ref and the severity-derived SLA deadline, atomically.
+  async saveNew(institutionId, state) {
+    const i = state.incident;
+    const due = slaDueAt(i.detectedAt, i.severity);
+    return this.db.withTx(async (c) => {
+      const seqRow = (await c.query(
+        `UPDATE institutions SET incident_seq = incident_seq + 1 WHERE id = $1 RETURNING incident_seq`,
+        [institutionId])).rows[0];
+      if (!seqRow) throw new Error(`unknown institution ${institutionId}`);
+      const ref = `INC-${new Date(i.detectedAt).getUTCFullYear()}-${String(seqRow.incident_seq).padStart(4, "0")}`;
+      const r = await c.query(
+        `INSERT INTO incidents
+           (institution_id, ref, exec_id, operation, status, severity, summary, target, rule,
+            sources, detected_at, sla_due_at, decision, approval, action, evidence)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)
+         RETURNING *`,
+        [institutionId, ref, state.execId, state.operation, state.status, i.severity, i.summary,
+         i.target, i.rule ?? null, JSON.stringify(i.sources ?? []), i.detectedAt, due,
+         jsonOrNull(state.decision), jsonOrNull(state.approval), jsonOrNull(state.action),
+         jsonOrNull(state.evidence ? evidenceJson(state.evidence) : null)]);
+      return r.rows[0];
+    });
+  }
+
+  async get(institutionId, id) {
+    return (await this.db.query(
+      "SELECT * FROM incidents WHERE institution_id = $1 AND id = $2", [institutionId, id])).rows[0] ?? null;
+  }
+
+  async list(institutionId, { status } = {}) {
+    const params = [institutionId];
+    let sql = "SELECT * FROM incidents WHERE institution_id = $1";
+    if (status) { params.push(status); sql += ` AND status = $${params.length}`; }
+    sql += " ORDER BY created_at DESC";
+    return (await this.db.query(sql, params)).rows;
+  }
+
+  // claim atomically moves a held incident to 'approving' — the at-most-once gate. Exactly one of N
+  // concurrent callers gets the row back; the losers get null (already in progress / closed / wrong
+  // tenant). Mirrors Raptor SOAR's conditional-UPDATE claim.
+  async claim(institutionId, id) {
+    const r = await this.db.query(
+      `UPDATE incidents SET status = 'approving', updated_at = now()
+       WHERE institution_id = $1 AND id = $2 AND status = 'held'
+       RETURNING *`,
+      [institutionId, id]);
+    return r.rows[0] ?? null;
+  }
+
+  // update persists a state transition (approve result / failure) onto an incident this tenant owns.
+  async update(institutionId, id, state, approverAnalystId = null) {
+    const r = await this.db.query(
+      `UPDATE incidents SET status = $3, approval = $4, action = $5, evidence = $6,
+         approver_analyst_id = COALESCE($7, approver_analyst_id), updated_at = now()
+       WHERE institution_id = $1 AND id = $2 RETURNING *`,
+      [institutionId, id, state.status, jsonOrNull(state.approval), jsonOrNull(state.action),
+       jsonOrNull(state.evidence ? evidenceJson(state.evidence) : null), approverAnalystId]);
+    return r.rows[0] ?? null;
+  }
+
+  async setStatus(institutionId, id, status) {
+    const r = await this.db.query(
+      `UPDATE incidents SET status = $3, updated_at = now()
+       WHERE institution_id = $1 AND id = $2 RETURNING *`,
+      [institutionId, id, status]);
+    return r.rows[0] ?? null;
+  }
+
+  // reapStaleApproving recovers incidents stranded in 'approving' by a crash/timeout between the
+  // claim and the terminal update. The (possibly irreversible) containment may or may not have run,
+  // so we do NOT auto-retry — we move them to 'failed' with a note for human review, rather than risk
+  // a second containment. This is cross-tenant by design (a maintenance sweep), keyed only on status
+  // + age. Returns the ids reaped.
+  async reapStaleApproving(olderThanMs) {
+    const r = await this.db.query(
+      `UPDATE incidents
+         SET status = 'failed',
+             evidence = jsonb_build_object('anchored', false, 'content', null, 'hash', null,
+               'anchorNote', 'approval interrupted (crash/timeout) — manual review required; containment status unverified'),
+             updated_at = now()
+       WHERE status = 'approving' AND updated_at < now() - make_interval(secs => $1)
+       RETURNING id`,
+      [Math.round(olderThanMs / 1000)]);
+    return r.rows.map((x) => x.id);
+  }
+
+  // reapStaleIngesting recovers incidents stranded in the transient 'ingesting' state by a crash
+  // between the intake-persist and the governance decision. We cannot know whether governance ran, so
+  // they move to 'failed' for human review (not retried). Twin of reapStaleApproving.
+  async reapStaleIngesting(olderThanMs) {
+    const r = await this.db.query(
+      `UPDATE incidents SET status = 'failed',
+         evidence = jsonb_build_object('anchored', false, 'content', null, 'hash', null,
+           'anchorNote', 'intake interrupted (crash/timeout) before governance completed — manual review required'),
+         updated_at = now()
+       WHERE status = 'ingesting' AND updated_at < now() - make_interval(secs => $1)
+       RETURNING id`,
+      [Math.round(olderThanMs / 1000)]);
+    return r.rows.map((x) => x.id);
+  }
+
+  // rotateIngestToken issues a fresh ingest token for an institution (revoking the old one) and
+  // returns the new plaintext once; only the hash is stored. Closes the "leaked token is permanent"
+  // gap. (No HTTP route yet — operator/console auth is Phase 3; rotation runs via bin/rotate-token.js.)
+  async rotateIngestToken(slug) {
+    const token = "vgi_" + randomBytes(24).toString("hex");
+    const r = await this.db.query(
+      `UPDATE institutions SET ingest_token_hash = $2 WHERE slug = $1 RETURNING id`,
+      [slug, sha256hex(token)]);
+    return r.rows[0] ? token : null;
+  }
+
+  // createIngested persists a normalized alert as an incident in the transient 'ingesting' status —
+  // BEFORE governance runs — so the row always exists ahead of any Raptor ledger event (no orphans).
+  // Idempotent: a repeated (institution, dedup_key) returns the existing incident with created=false,
+  // so webhook retries never create duplicates. Returns { row, created }.
+  async createIngested(institutionId, canonical, execId, operation) {
+    const due = slaDueAt(canonical.detectedAt, canonical.severity);
+    return this.db.withTx(async (c) => {
+      // Serialize creates for THIS institution (per-tenant advisory lock, auto-released at tx end) so
+      // the dedup check + seq bump + insert are race-free — a concurrent duplicate never consumes a
+      // ref number (preserves the gapless-ref invariant from 001_core.sql). ON CONFLICT stays as a backstop.
+      await c.query("SELECT pg_advisory_xact_lock(hashtextextended($1::text, 0))", [institutionId]); // full 2^64 key space (per-institution)
+      const existing = (await c.query(
+        `SELECT * FROM incidents WHERE institution_id = $1 AND dedup_key = $2`,
+        [institutionId, canonical.dedupKey])).rows[0];
+      if (existing) return { row: existing, created: false };
+
+      const seqRow = (await c.query(
+        `UPDATE institutions SET incident_seq = incident_seq + 1 WHERE id = $1 RETURNING incident_seq`,
+        [institutionId])).rows[0];
+      if (!seqRow) throw new Error(`unknown institution ${institutionId}`);
+      const ref = `INC-${new Date(canonical.detectedAt).getUTCFullYear()}-${String(seqRow.incident_seq).padStart(4, "0")}`;
+
+      // ON CONFLICT guards the rare concurrent-duplicate race against the unique dedup index.
+      const ins = await c.query(
+        `INSERT INTO incidents
+           (institution_id, ref, exec_id, operation, status, severity, summary, target, rule, sources,
+            detected_at, sla_due_at, source, external_id, dedup_key)
+         VALUES ($1,$2,$3,$4,'ingesting',$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)
+         ON CONFLICT (institution_id, dedup_key) WHERE dedup_key IS NOT NULL DO NOTHING
+         RETURNING *`,
+        [institutionId, ref, execId, operation, canonical.severity, canonical.summary, canonical.target,
+         canonical.rule || null, JSON.stringify(canonical.sources ?? []), canonical.detectedAt, due,
+         canonical.source, canonical.externalId, canonical.dedupKey]);
+      if (ins.rows[0]) return { row: ins.rows[0], created: true };
+
+      const winner = (await c.query(
+        `SELECT * FROM incidents WHERE institution_id = $1 AND dedup_key = $2`,
+        [institutionId, canonical.dedupKey])).rows[0];
+      return { row: winner, created: false };
+    });
+  }
+
+  // applyDecision moves an 'ingesting' incident to its post-governance status (held/denied) and records
+  // the Raptor verdict + operation. Scoped to the tenant and guarded on status='ingesting'.
+  async applyDecision(institutionId, id, state) {
+    const r = await this.db.query(
+      `UPDATE incidents SET status = $3, operation = $4, decision = $5, updated_at = now()
+       WHERE institution_id = $1 AND id = $2 AND status = 'ingesting' RETURNING *`,
+      [institutionId, id, state.status, state.operation, jsonOrNull(state.decision)]);
+    return r.rows[0] ?? null;
+  }
+
+  // ---- analysts (Veriark SOC operators) + sessions ----
+
+  async createAnalyst({ username, displayName, passwordHash, passwordSalt, role }) {
+    const r = await this.db.query(
+      `INSERT INTO analysts (username, display_name, password_hash, password_salt, role)
+       VALUES ($1,$2,$3,$4,$5)
+       ON CONFLICT (username) DO UPDATE SET display_name = EXCLUDED.display_name, role = EXCLUDED.role
+       RETURNING id, username, display_name, role`,
+      [username, displayName, passwordHash, passwordSalt, role]);
+    return r.rows[0];
+  }
+  async getAnalystByUsername(username) {
+    return (await this.db.query("SELECT * FROM analysts WHERE username = $1", [username])).rows[0] ?? null;
+  }
+  async getAnalystById(id) {
+    return (await this.db.query("SELECT id, username, display_name, role FROM analysts WHERE id = $1", [id])).rows[0] ?? null;
+  }
+  async listAnalysts() {
+    return (await this.db.query("SELECT id, username, display_name, role FROM analysts ORDER BY role DESC, display_name")).rows;
+  }
+  async setAnalystRole(id, role) {
+    // Guard against removing the LAST lead — that would permanently lock out critical-approval, QA,
+    // and role management with no in-app recovery. Serialized in a tx with a row lock.
+    return this.db.withTx(async (c) => {
+      if (role !== "lead") {
+        const cur = (await c.query("SELECT role FROM analysts WHERE id = $1 FOR UPDATE", [id])).rows[0];
+        if (!cur) return null;
+        if (cur.role === "lead") {
+          const n = (await c.query("SELECT count(*)::int AS n FROM analysts WHERE role = 'lead'")).rows[0].n;
+          if (n <= 1) { const e = new Error("cannot demote the last lead"); e.code = "LAST_LEAD"; throw e; }
+        }
+      }
+      const r = await c.query(
+        "UPDATE analysts SET role = $2 WHERE id = $1 RETURNING id, username, display_name, role", [id, role]);
+      return r.rows[0] ?? null;
+    });
+  }
+
+  async createSession(tokenHash, analystId, expiresAt) {
+    await this.db.query(
+      "INSERT INTO analyst_sessions (token_hash, analyst_id, expires_at) VALUES ($1,$2,$3)",
+      [tokenHash, analystId, expiresAt]);
+  }
+  async getSessionAnalyst(tokenHash) {
+    const r = await this.db.query(
+      `SELECT a.id, a.username, a.display_name, a.role
+         FROM analyst_sessions s JOIN analysts a ON a.id = s.analyst_id
+        WHERE s.token_hash = $1 AND s.expires_at > now()`, [tokenHash]);
+    return r.rows[0] ?? null;
+  }
+  async deleteSession(tokenHash) { await this.db.query("DELETE FROM analyst_sessions WHERE token_hash = $1", [tokenHash]); }
+  async reapExpiredSessions() { await this.db.query("DELETE FROM analyst_sessions WHERE expires_at <= now()"); }
+
+  // qaSignoff records a QA attestation on a resolved incident. Separation of duties is enforced IN SQL:
+  // the row must be 'resolved', not already QA'd, and the signer must differ from the approver.
+  async qaSignoff(institutionId, id, analyst) {
+    const qa = JSON.stringify({ reviewer: analyst.username, reviewerName: analyst.display_name, reviewerId: analyst.id, at: new Date().toISOString() });
+    const r = await this.db.query(
+      `UPDATE incidents SET qa = $3, updated_at = now()
+       WHERE institution_id = $1 AND id = $2 AND status = 'resolved' AND qa IS NULL
+         AND approver_analyst_id IS NOT NULL AND approver_analyst_id <> $4
+       RETURNING *`,
+      [institutionId, id, qa, analyst.id]);
+    return r.rows[0] ?? null;
+  }
+
+  // ---- client-portal users + sessions (each client user scoped to ONE institution) ----
+
+  async createClientUser({ institutionId, username, displayName, passwordHash, passwordSalt }) {
+    const r = await this.db.query(
+      `INSERT INTO client_users (institution_id, username, display_name, password_hash, password_salt)
+       VALUES ($1,$2,$3,$4,$5)
+       ON CONFLICT (username) DO UPDATE SET display_name = EXCLUDED.display_name
+       RETURNING id, institution_id, username, display_name`,
+      [institutionId, username, displayName, passwordHash, passwordSalt]);
+    return r.rows[0];
+  }
+  async getClientUserByUsername(username) {
+    return (await this.db.query("SELECT * FROM client_users WHERE username = $1", [username])).rows[0] ?? null;
+  }
+  async createClientSession(tokenHash, clientUserId, expiresAt) {
+    await this.db.query("INSERT INTO client_sessions (token_hash, client_user_id, expires_at) VALUES ($1,$2,$3)", [tokenHash, clientUserId, expiresAt]);
+  }
+  async getClientSessionUser(tokenHash) {
+    const r = await this.db.query(
+      `SELECT cu.id, cu.username, cu.display_name, cu.institution_id,
+              i.name AS institution_name, i.slug AS institution_slug
+         FROM client_sessions s
+         JOIN client_users cu ON cu.id = s.client_user_id
+         JOIN institutions i ON i.id = cu.institution_id
+        WHERE s.token_hash = $1 AND s.expires_at > now()`, [tokenHash]);
+    return r.rows[0] ?? null;
+  }
+  async deleteClientSession(tokenHash) { await this.db.query("DELETE FROM client_sessions WHERE token_hash = $1", [tokenHash]); }
+  async reapExpiredClientSessions() { await this.db.query("DELETE FROM client_sessions WHERE expires_at <= now()"); }
+
+  // Client incident access — scoped by BOTH the RLS GUC (withInstitution) AND an explicit
+  // institution_id predicate. The institution comes from the client's session, never user input.
+  async clientListIncidents(institutionId) {
+    return this.db.withInstitution(institutionId, async (c) =>
+      (await c.query("SELECT * FROM incidents WHERE institution_id = $1 ORDER BY created_at DESC", [institutionId])).rows);
+  }
+  async clientGetIncident(institutionId, id) {
+    return this.db.withInstitution(institutionId, async (c) =>
+      (await c.query("SELECT * FROM incidents WHERE institution_id = $1 AND id = $2", [institutionId, id])).rows[0] ?? null);
+  }
+
+  // ---- Phase 6: engagement / DPA terms, access logging, retention ----
+
+  async setEngagement(slug, { dataResidency, accessScope, retentionDays, dpaVersion }) {
+    const r = await this.db.query(
+      `UPDATE institutions SET
+         data_residency = COALESCE($2, data_residency),
+         access_scope   = COALESCE($3, access_scope),
+         retention_days = COALESCE($4, retention_days),
+         dpa_version    = COALESCE($5, dpa_version),
+         dpa_accepted_at = CASE WHEN $5 IS NOT NULL AND $5 IS DISTINCT FROM dpa_version THEN now() ELSE dpa_accepted_at END
+       WHERE slug = $1
+       RETURNING id, name, slug, data_residency, access_scope, retention_days, dpa_version, dpa_accepted_at`,
+      [slug, dataResidency ?? null, accessScope ?? null, retentionDays ?? null, dpaVersion ?? null]);
+    return r.rows[0] ?? null;
+  }
+
+  async getEngagement(institutionId) {
+    return (await this.db.query(
+      `SELECT name, slug, data_residency, access_scope, retention_days, dpa_version, dpa_accepted_at
+         FROM institutions WHERE id = $1`, [institutionId])).rows[0] ?? null;
+  }
+
+  async logAccess({ institutionId, actorKind, actor, incidentId = null, action, detail = null }) {
+    try {
+      await this.db.query(
+        `INSERT INTO access_log (institution_id, actor_kind, actor, incident_id, action, detail)
+         VALUES ($1,$2,$3,$4,$5,$6)`, [institutionId, actorKind, actor, incidentId, action, detail]);
+    } catch (e) {
+      // never let an audit-log write break the primary request — but DON'T swallow it silently
+      console.warn("[access-log] write failed:", e.message);
+    }
+  }
+
+  async listAccessLog(institutionId, limit = 100) {
+    const n = Math.min(Math.max(Number(limit) || 100, 1), 500); // clamp [1,500] — never negative/huge
+    return (await this.db.query(
+      `SELECT actor_kind, actor, incident_id, action, detail, at FROM access_log
+        WHERE institution_id = $1 ORDER BY at DESC LIMIT $2`, [institutionId, n])).rows;
+  }
+
+  // purgeExpiredIncidents deletes incidents past each institution's retention window — a CONTRACTED
+  // data-lifecycle deletion (privacy law requires it), itself logged. The tamper-evident hash chain in
+  // Raptor's ledger is a separate system/retention. Cross-tenant maintenance sweep. Returns what purged.
+  async purgeExpiredIncidents() {
+    const insts = (await this.db.query("SELECT id, retention_days FROM institutions WHERE retention_days > 0")).rows;
+    const out = [];
+    for (const inst of insts) {
+      const del = await this.db.query(
+        `DELETE FROM incidents WHERE institution_id = $1 AND created_at < now() - make_interval(days => $2) RETURNING id`,
+        [inst.id, inst.retention_days]);
+      if (del.rowCount > 0) {
+        await this.logAccess({ institutionId: inst.id, actorKind: "system", actor: "retention-sweep", action: "purge", detail: `${del.rowCount} incident(s) past the ${inst.retention_days}-day retention window` });
+        out.push({ institutionId: inst.id, purged: del.rowCount });
+      }
+    }
+    return out;
+  }
+}
+
+function jsonOrNull(v) { return v == null ? null : JSON.stringify(v); }
+
+// evidenceJson flattens a live EvidencePackage (or an already-plain evidence object) into the stored
+// shape. It persists the CANONICALIZED content — the exact structure the hash was computed over —
+// because a raw JSON round-trip drops `undefined`-valued keys that canonicalize() had hashed as
+// `null`, which would make the post-restart integrity recompute report a FALSE tamper alarm.
+function evidenceJson(ev) {
+  if (ev instanceof EvidencePackage) {
+    return { hash: ev.hash, anchored: ev.anchored, anchorNote: ev.anchorNote, content: canonicalize(ev.content) };
+  }
+  const content = ev.content ?? ev;
+  return { hash: ev.hash, anchored: ev.anchored ?? false, anchorNote: ev.anchorNote ?? "", content: canonicalize(content) };
+}

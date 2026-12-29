@@ -1,0 +1,75 @@
+// Postgres access for the Veriark SOC app. This is the app's OWN database — the SOC's incidents and
+// tenants live here. Raptor is NOT this database; Raptor is reached only over its HTTP API
+// (src/raptor.js). Keeping them separate is the whole point of a vertical: the app owns its data,
+// and consumes Raptor's governance/evidence as a service.
+
+import pg from "pg";
+import { readFile, readdir } from "node:fs/promises";
+import { fileURLToPath } from "node:url";
+import { dirname, join } from "node:path";
+
+const __dir = dirname(fileURLToPath(import.meta.url));
+const MIGRATIONS = join(__dir, "..", "migrations");
+
+// Connection string: VERIARK_SOC_DB wins (tests point it at veriark_soc_test), then DATABASE_URL,
+// then a local default. Never a hardcoded production DSN.
+const DEFAULT_CONN = process.env.VERIARK_SOC_DB || process.env.DATABASE_URL || "postgres:///veriark_soc";
+
+export class Db {
+  constructor(conn = DEFAULT_CONN) {
+    this.pool = new pg.Pool({ connectionString: conn });
+  }
+
+  query(text, params) { return this.pool.query(text, params); }
+
+  // withTx runs fn inside a transaction, committing on success and rolling back on any throw.
+  async withTx(fn) {
+    const client = await this.pool.connect();
+    try {
+      await client.query("BEGIN");
+      const r = await fn(client);
+      await client.query("COMMIT");
+      return r;
+    } catch (e) {
+      await client.query("ROLLBACK");
+      throw e;
+    } finally {
+      client.release();
+    }
+  }
+
+  // migrate applies every migrations/*.sql not yet recorded, in filename order, each in its own
+  // transaction. Idempotent: re-running applies nothing. Returns the list of files applied this run.
+  async migrate() {
+    await this.query(
+      `CREATE TABLE IF NOT EXISTS schema_migrations (
+         version text PRIMARY KEY, applied_at timestamptz NOT NULL DEFAULT now())`);
+    const files = (await readdir(MIGRATIONS)).filter((f) => f.endsWith(".sql")).sort();
+    const applied = new Set(
+      (await this.query("SELECT version FROM schema_migrations")).rows.map((r) => r.version));
+    const ran = [];
+    for (const f of files) {
+      if (applied.has(f)) continue;
+      const sql = await readFile(join(MIGRATIONS, f), "utf8");
+      await this.withTx(async (c) => {
+        await c.query(sql);
+        await c.query("INSERT INTO schema_migrations (version) VALUES ($1)", [f]);
+      });
+      ran.push(f);
+    }
+    return ran;
+  }
+
+  // withInstitution runs fn inside a tx with the RLS scope GUC set to institutionId (set_config,
+  // local to the tx, injection-safe). Under a NON-BYPASSING role this binds the incidents RLS policy
+  // to this tenant; under a superuser/owner connection RLS is bypassed and the explicit institution_id
+  // predicate in the query remains the real guard.
+  async withInstitution(institutionId, fn) {
+    return this.withTx(async (c) => {
+      await c.query("SELECT set_config('app.institution', $1, true)", [String(institutionId)]);
+      return fn(c);
+    });
+  }
+
+  async close() { await this.pool.end(); }
+}

@@ -1,0 +1,20 @@
+{
+  "name": "veriark-soc",
+  "version": "0.2.0",
+  "private": true,
+  "type": "module",
+  "description": "Veriark Managed Security (SOC) capability — governed incident response whose work product is evidence-grade, reproducible, and defensible. Consumes the Raptor governed-AI platform over its API; Raptor is a dependency reached over HTTP, never embedded.",
+  "engines": { "node": ">=20" },
+  "scripts": {
+    "migrate": "node bin/migrate.js",
+    "seed": "node bin/seed.js",
+    "rotate-token": "node bin/rotate-token.js",
+    "serve": "node src/server.js",
+    "demo": "node bin/demo.js",
+    "verify": "node --test",
+    "test": "node --test"
+  },
+  "dependencies": {
+    "pg": "^8.13.0"
+  }
+}
