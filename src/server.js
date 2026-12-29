@@ -22,7 +22,7 @@ import { slaState } from "./sla.js";
 import { normalize as normalizeAlert } from "./normalize.js";
 import { buildReport, renderReportHTML } from "./report.js";
 import { TRUST_FLOOR } from "./trust-floor.js";
-import { verifyPassword, newSessionToken, sessionTokenHash, canApprove, minRoleFor, canQA, MAX_PASSWORD_LEN } from "./auth.js";
+import { hashPassword, verifyPassword, newSessionToken, sessionTokenHash, canApprove, minRoleFor, canQA, MAX_PASSWORD_LEN } from "./auth.js";
 
 const __dir = dirname(fileURLToPath(import.meta.url));
 const PUB = join(__dir, "..", "public");
@@ -469,6 +469,15 @@ if (process.env.SOC_SKIP_MIGRATE === "1") {
 } else {
   const ran = await db.migrate();
   if (ran.length) console.log(`⟦ migrations applied ⟧ ${ran.join(", ")}`);
+}
+// First-admin bootstrap from env — for a fresh deploy whose DB is internal-only (no shell/seed access).
+// Idempotent (upsert on username); only acts when both vars are set. Create a real lead operator.
+if (process.env.BOOTSTRAP_OPERATOR_USER && process.env.BOOTSTRAP_OPERATOR_PASSWORD) {
+  try {
+    const { salt, hash } = await hashPassword(process.env.BOOTSTRAP_OPERATOR_PASSWORD);
+    const a = await store.createAnalyst({ username: process.env.BOOTSTRAP_OPERATOR_USER, displayName: process.env.BOOTSTRAP_OPERATOR_NAME || process.env.BOOTSTRAP_OPERATOR_USER, passwordHash: hash, passwordSalt: salt, role: "lead" });
+    console.log(`⟦ bootstrap ⟧ lead operator ensured: ${a.username}`);
+  } catch (e) { console.warn("⟦ bootstrap ⟧ operator create failed:", e.message); }
 }
 // Recover incidents stranded by a prior crash, expire old sessions, then sweep periodically.
 await store.reapStaleApproving(reapMs).catch(() => {});
