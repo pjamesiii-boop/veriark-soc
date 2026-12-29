@@ -9,6 +9,8 @@
     "migrate": "node bin/migrate.js",
     "seed": "node bin/seed.js",
     "rotate-token": "node bin/rotate-token.js",
+    "create-operator": "node bin/create-operator.js",
+    "create-client": "node bin/create-client.js",
     "serve": "node src/server.js",
     "demo": "node bin/demo.js",
     "verify": "node --test",

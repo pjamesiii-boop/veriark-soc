@@ -13,12 +13,14 @@ export class RaptorClient {
   #baseUrl;
   #apiKey;
   #fetch;
+  #timeoutMs;
 
-  constructor({ baseUrl, apiKey = "", fetchImpl = globalThis.fetch } = {}) {
+  constructor({ baseUrl, apiKey = "", fetchImpl = globalThis.fetch, timeoutMs = Number(process.env.RAPTOR_TIMEOUT_MS || 10000) } = {}) {
     if (!baseUrl) throw new RaptorError("RaptorClient: baseUrl required");
     this.#baseUrl = baseUrl.replace(/\/+$/, "");
     this.#apiKey = apiKey;
     this.#fetch = fetchImpl;
+    this.#timeoutMs = timeoutMs; // bound every call so a hung Raptor can't stall boot OR incident handling
   }
 
   async #post(path, body) {
@@ -29,6 +31,7 @@ export class RaptorClient {
         ...(this.#apiKey ? { authorization: `Bearer ${this.#apiKey}` } : {}),
       },
       body: JSON.stringify(body),
+      signal: AbortSignal.timeout(this.#timeoutMs),
     });
     const text = await res.text();
     if (!res.ok) {

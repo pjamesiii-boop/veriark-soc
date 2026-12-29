@@ -193,7 +193,7 @@ const server = http.createServer(async (req, res) => {
     // ---- public: health check (DB reachable?) — for deploy/load-balancer probes ----
     if (req.method === "GET" && p === "/healthz") {
       try { await db.query("SELECT 1"); return sendJSON(res, 200, { ok: true, live, db: "ok" }); }
-      catch (e) { return sendJSON(res, 503, { ok: false, db: "error", error: e.message }); }
+      catch { return sendJSON(res, 503, { ok: false, db: "unavailable" }); } // no raw driver error to the probe
     }
 
     // ---- public: operator auth ----
@@ -486,17 +486,14 @@ reaper.unref();
 await store.purgeExpiredIncidents().catch(() => {});
 const purger = setInterval(() => { store.purgeExpiredIncidents().catch(() => {}); }, 3600_000);
 purger.unref();
-// Raptor connectivity preflight (live mode only): prove the key reaches live governance, loudly warn
-// if it's set but broken (every incident would otherwise silently fail closed). authorize is read-only.
-if (live) {
-  try {
-    await gov.authorize(operation || "soc.contain", { target: "boot-preflight", severity: "low", provider: "veriark-soc" });
-    console.log("⟦ Raptor ⟧ live governance reachable ✓");
-  } catch (e) {
-    console.warn(`⟦ Raptor ⟧ WARNING: RAPTOR_API_KEY is set but authorize failed — incidents will fail closed until fixed: ${e.message}`);
-  }
-}
 server.listen(PORT, HOST, () => {
   console.log(`\n⟦ Veriark SOC console ⟧ ${live ? "LIVE — governing via " + baseUrl : "STUB — no RAPTOR_API_KEY"}`);
   console.log(`  persistent · multi-tenant · operator-authed · open  http://localhost:${PORT}\n`);
+  // Raptor connectivity preflight — AFTER listen and NON-blocking, so a slow/hung Raptor can never gate
+  // liveness (/healthz always answers). The client has a request timeout; this only WARNS. Read-only.
+  if (live) {
+    gov.authorize(operation || "soc.contain", { target: "boot-preflight", severity: "low", provider: "veriark-soc" })
+      .then(() => console.log("⟦ Raptor ⟧ live governance reachable ✓"))
+      .catch((e) => console.warn(`⟦ Raptor ⟧ WARNING: RAPTOR_API_KEY set but authorize failed — incidents fail closed until fixed: ${e.message}`));
+  }
 });

@@ -31,7 +31,9 @@ to take it live — and the explicit list of inputs that are the founder's to pr
 ## Deploy steps (once #1 and #3 are provided)
 1. Provision Postgres; run `scripts/prod-db-setup.sql` as owner; `ALTER ROLE veriark_soc_app PASSWORD '…'`.
 2. Migrate as owner: `VERIARK_SOC_DB=<owner-dsn> npm run migrate`.
-3. Create real operators/clients (not the demo fixtures) with real passwords.
+3. Create real operators/clients — **do NOT run `npm run seed` in prod** (it seeds demo credentials). Use:
+   - `NEW_OPERATOR_PASSWORD='…' npm run create-operator -- <username> "<display name>" <junior|senior|lead>`
+   - `NEW_CLIENT_PASSWORD='…' npm run create-client -- <institution-slug> <email> "<display name>"`
 4. Deploy the container with: `VERIARK_SOC_DB=<app-role-dsn>` (non-bypassing → RLS active),
    `SOC_SKIP_MIGRATE=1`, `HOST=0.0.0.0`, `SOC_COOKIE_SECURE=1`, `RAPTOR_API_KEY=…`, `SOC_OPERATION=…`.
 5. Verify: `GET /healthz` → 200; boot log shows `⟦ Raptor ⟧ live governance reachable ✓`; run a real

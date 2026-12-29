@@ -17,5 +17,7 @@ END $$;
 GRANT USAGE ON SCHEMA public TO veriark_soc_app;
 GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO veriark_soc_app;
 GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO veriark_soc_app;
+-- Run this script AS the role that OWNS/creates the tables (the migration owner) so these default
+-- privileges attach to FUTURE owner-created tables (migration 007+). Otherwise add `FOR ROLE <owner>`.
 ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO veriark_soc_app;
 ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT USAGE, SELECT ON SEQUENCES TO veriark_soc_app;
