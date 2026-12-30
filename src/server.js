@@ -474,9 +474,16 @@ if (process.env.SOC_SKIP_MIGRATE === "1") {
 // Idempotent (upsert on username); only acts when both vars are set. Create a real lead operator.
 if (process.env.BOOTSTRAP_OPERATOR_USER && process.env.BOOTSTRAP_OPERATOR_PASSWORD) {
   try {
-    const { salt, hash } = await hashPassword(process.env.BOOTSTRAP_OPERATOR_PASSWORD);
-    const a = await store.createAnalyst({ username: process.env.BOOTSTRAP_OPERATOR_USER, displayName: process.env.BOOTSTRAP_OPERATOR_NAME || process.env.BOOTSTRAP_OPERATOR_USER, passwordHash: hash, passwordSalt: salt, role: "lead" });
-    console.log(`⟦ bootstrap ⟧ lead operator ensured: ${a.username}`);
+    // CREATE-ONLY-IF-ABSENT. We must NOT re-assert role/password on an existing operator: doing so
+    // would let a reboot silently re-escalate a DB-side demotion back to lead while the env stays set.
+    const existing = await store.getAnalystByUsername(process.env.BOOTSTRAP_OPERATOR_USER);
+    if (existing) {
+      console.log(`⟦ bootstrap ⟧ operator "${existing.username}" already present (role=${existing.role}) — leaving role + password untouched`);
+    } else {
+      const { salt, hash } = await hashPassword(process.env.BOOTSTRAP_OPERATOR_PASSWORD);
+      const a = await store.createAnalyst({ username: process.env.BOOTSTRAP_OPERATOR_USER, displayName: process.env.BOOTSTRAP_OPERATOR_NAME || process.env.BOOTSTRAP_OPERATOR_USER, passwordHash: hash, passwordSalt: salt, role: "lead" });
+      console.log(`⟦ bootstrap ⟧ lead operator created: ${a.username}`);
+    }
   } catch (e) { console.warn("⟦ bootstrap ⟧ operator create failed:", e.message); }
 }
 // Recover incidents stranded by a prior crash, expire old sessions, then sweep periodically.

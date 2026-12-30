@@ -56,11 +56,19 @@ export class RaptorClient {
   }
 
   // ingestEvents appends chain-of-custody records to Raptor's append-only, hash-chained ledger.
+  // Durability guard: #post already throws on any non-2xx, but a 2xx ALONE is not proof of
+  // persistence. Raptor's contract acknowledges a real write with {ok:true}; we require that ack so
+  // a caller's `anchored` flag can never be a false positive if the contract ever returns a soft or
+  // queued 2xx. (We do NOT assert the event count — an idempotent retry legitimately dedups.)
   async ingestEvents(productName, executionId, events) {
-    await this.#post("/api/events/ingest", {
+    const r = await this.#post("/api/events/ingest", {
       product_name: productName,
       execution_id: executionId,
       events,
     });
+    if (!r || r.ok !== true) {
+      throw new RaptorError(`/api/events/ingest: Raptor did not acknowledge persistence (ok!=true): ${JSON.stringify(r)}`);
+    }
+    return r;
   }
 }
