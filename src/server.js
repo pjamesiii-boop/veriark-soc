@@ -90,6 +90,26 @@ async function fireAlerts(inst, row, trigger) {
 // SLA sweep — the proactive half of alerting. Every tick, find open incidents whose clock has entered
 // due-soon or breached and alert ONCE per transition (dedup lives in the alerts ledger). Advisory-locked
 // so overlapping ticks / multiple app instances never double-send. Kill-switch: SOC_SLA_SWEEP=off.
+// Audit anchoring: periodically SEAL the local audit chain's head into Raptor's independent append-only
+// ledger. The local hash chain detects a naive edit/delete; this external witness is what makes a
+// WHOLESALE re-chain (an attacker with DB write access recomputing every hash) detectable — the sealed
+// head history lives in a ledger the SOC's DB attacker can't rewrite. idempotency_key = head, so the
+// same head is never double-sealed. Verification against these anchors is out-of-band today (the SOC has
+// no Raptor ledger READ API yet — a named next step), but the immutable record exists for an auditor.
+let lastAnchoredHead = null;
+async function checkpointAudit() {
+  try {
+    const { head, count } = await store.auditHead();
+    if (!head || head === lastAnchoredHead) return;
+    await gov.ingestEvents("veriark-soc", randomUUID(), [
+      { event_type: "audit_checkpoint", event_payload: { head, count }, idempotency_key: `audit-ckpt:${head}` },
+    ]);
+    lastAnchoredHead = head;
+  } catch (e) {
+    console.warn("[audit-checkpoint] failed:", e.message);
+  }
+}
+
 const SLA_SWEEP_LOCK = "veriark:sla_sweep";
 async function runSlaSweep() {
   if (process.env.SOC_SLA_SWEEP === "off") return;
@@ -751,6 +771,11 @@ const slaSweepMs = Number(process.env.SOC_SLA_SWEEP_MS || 60_000);
 await runSlaSweep().catch(() => {});
 const slaSweeper = setInterval(() => { runSlaSweep().catch(() => {}); }, slaSweepMs);
 slaSweeper.unref();
+// Seal the audit chain head to Raptor's append-only ledger on boot + every SOC_AUDIT_ANCHOR_MS (default 60s).
+const auditAnchorMs = Number(process.env.SOC_AUDIT_ANCHOR_MS || 60_000);
+await checkpointAudit();
+const auditAnchorer = setInterval(() => { checkpointAudit(); }, auditAnchorMs);
+auditAnchorer.unref();
 server.listen(PORT, HOST, () => {
   console.log(`\n⟦ Veriark SOC console ⟧ ${live ? "LIVE — governing via " + baseUrl : "STUB — no RAPTOR_API_KEY"}`);
   console.log(`  persistent · multi-tenant · operator-authed · open  http://localhost:${PORT}\n`);

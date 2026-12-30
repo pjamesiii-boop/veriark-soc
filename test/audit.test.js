@@ -58,6 +58,21 @@ test("DELETING a recorded entry is detected (downstream prev_hash no longer link
   assert.equal(v.brokenAt.action, "qa_signoff");
 });
 
+test("auditHead tracks the chain head + count (the value sealed to Raptor's external ledger)", async () => {
+  const a = await store.createInstitution({ name: "Acme", slug: "acme" });
+  const h0 = await store.auditHead();
+  assert.equal(h0.head, null); assert.equal(h0.count, 0, "no chained entries yet");
+  await store.logAccess({ institutionId: a.id, actorKind: "analyst", actor: "amina", action: "approve", detail: "one" });
+  const h1 = await store.auditHead();
+  assert.ok(h1.head && h1.count === 1, "head set after first entry");
+  await store.logAccess({ institutionId: a.id, actorKind: "analyst", actor: "amina", action: "reject", detail: "two" });
+  const h2 = await store.auditHead();
+  assert.equal(h2.count, 2, "count advances");
+  assert.notEqual(h2.head, h1.head, "head advances with each entry → a fresh checkpoint is sealed");
+  const newest = (await db.query("SELECT hash FROM access_log WHERE hash IS NOT NULL ORDER BY id DESC LIMIT 1")).rows[0].hash;
+  assert.equal(h2.head, newest, "head is the hash of the newest chained row (what gets anchored)");
+});
+
 test("listAuditLog: newest-first, carries client name, and shows detached (offboarded) rows", async () => {
   const a = await store.createInstitution({ name: "Acme Bank", slug: "acme" });
   await store.logAccess({ institutionId: a.id, actorKind: "analyst", actor: "amina", action: "institution_created", detail: "onboarded Acme Bank" });

@@ -553,6 +553,16 @@ export class IncidentStore {
         ORDER BY a.id DESC LIMIT $1`, [n])).rows;
   }
 
+  // Current chain head (hash of the newest chained entry) + how many entries are chained. Used to
+  // CHECKPOINT the head into Raptor's independent append-only ledger — the external witness that makes a
+  // wholesale local re-chain detectable (a self-contained chain alone can be rewritten end-to-end by
+  // anyone with DB write access; anchoring the head out-of-band is what closes that).
+  async auditHead() {
+    const row = (await this.db.query("SELECT hash FROM access_log WHERE hash IS NOT NULL ORDER BY id DESC LIMIT 1")).rows[0];
+    const n = (await this.db.query("SELECT count(*)::int AS n FROM access_log WHERE hash IS NOT NULL")).rows[0].n;
+    return { head: row ? row.hash : null, count: n };
+  }
+
   // Recompute the whole hash chain and report whether it is intact. Contract: proves no CHAINED row was
   // altered, reordered, or deleted; it does NOT prove completeness (a best-effort write that never landed
   // leaves no gap). Rows predating the chain (hash IS NULL) are excluded and reported separately.

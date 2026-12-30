@@ -708,7 +708,7 @@ function renderAuditView(rows, v) {
   const el = $("#detail");
   v = v || {};
   const bar = v.ok
-    ? `<div class="verifybar ok"><span class="vicon">✓</span><div><div class="vmain">Audit integrity verified — chain intact</div><div class="vsub">${v.verified} entr${v.verified === 1 ? "y" : "ies"} recomputed; nothing altered, reordered, or deleted${v.preChain ? ` · ${v.preChain} earlier entr${v.preChain === 1 ? "y" : "ies"} predate the chain` : ""}</div></div><div class="spacer"></div><button class="btn" id="reverify">Re-verify</button></div>`
+    ? `<div class="verifybar ok"><span class="vicon">✓</span><div><div class="vmain">Audit integrity verified — chain intact</div><div class="vsub">${v.verified} entr${v.verified === 1 ? "y" : "ies"} recomputed — no recorded entry altered, reordered, or deleted since it was written. The chain head is sealed to the Raptor ledger (an independent append-only witness)${v.preChain ? ` · ${v.preChain} earlier entr${v.preChain === 1 ? "y" : "ies"} predate the chain` : ""}</div></div><div class="spacer"></div><button class="btn" id="reverify">Re-verify</button></div>`
     : `<div class="verifybar bad"><span class="vicon">✗</span><div><div class="vmain">Audit chain BROKEN — tampering detected</div><div class="vsub">${v.verified || 0} verified, then entry ${v.brokenAt ? v.brokenAt.position : "?"} (“${esc(auditLabel(v.brokenAt && v.brokenAt.action || ""))}”) doesn’t match — a recorded entry was altered or removed</div></div><div class="spacer"></div><button class="btn" id="reverify">Re-verify</button></div>`;
   const tbody = rows.length ? rows.map((r) => `
     <tr>
@@ -721,7 +721,7 @@ function renderAuditView(rows, v) {
   el.innerHTML = `<div class="audit">
     <div class="audhead"><h3>Operator audit log</h3><span style="font-size:12px;color:var(--faint)">${rows.length} most recent action${rows.length === 1 ? "" : "s"}, across all clients</span></div>
     ${bar}
-    <div class="audnote">Every consequential operator action is recorded here and hash-chained — each entry commits to the one before it, so any later edit, reordering, or deletion of a recorded entry breaks verification. Entries from before integrity was enabled sit outside the chain. (The chain proves recorded entries are untampered; it cannot invent an entry a failed write never made.)</div>
+    <div class="audnote">Every consequential operator action is recorded here and hash-chained — each entry commits to the one before it, so any edit, reordering, or deletion of a recorded entry breaks this check. Because someone with direct database access could in principle recompute the whole chain, the head is also periodically sealed to Raptor's independent append-only ledger — an external witness that makes a wholesale rewrite detectable (confirmed out-of-band against the ledger). Entries from before integrity was enabled sit outside the chain. The chain proves recorded entries are untampered; it cannot invent an entry a failed write never made.</div>
     <table class="audtable"><thead><tr><th>Time</th><th>Actor</th><th>Action</th><th>Client</th><th>Detail</th></tr></thead><tbody>${tbody}</tbody></table>
   </div>`;
   const rv = $("#reverify");
