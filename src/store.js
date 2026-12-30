@@ -51,12 +51,17 @@ export class IncidentStore {
   }
 
   // Offboard an institution: permanently delete it and ALL its data. The FK constraints cascade
-  // (incidents, client_users, client_sessions, access_log all REFERENCE institutions ON DELETE CASCADE).
-  // Returns the incident count removed. (Raptor's append-only ledger is immutable and unaffected.)
+  // (incidents, client_users, client_sessions, access_log all REFERENCE institutions ON DELETE CASCADE;
+  // client_sessions cascades transitively via client_users). Count and delete run in ONE transaction
+  // so the reported rowcounts exactly match what was removed (no count/delete race).
+  // (Raptor's append-only ledger is immutable and unaffected by this.)
   async deleteInstitution(institutionId) {
-    const n = (await this.db.query("SELECT count(*)::int AS n FROM incidents WHERE institution_id = $1", [institutionId])).rows[0].n;
-    await this.db.query("DELETE FROM institutions WHERE id = $1", [institutionId]);
-    return { incidents: n };
+    return this.db.withTx(async (c) => {
+      const count = async (tbl) => (await c.query(`SELECT count(*)::int AS n FROM ${tbl} WHERE institution_id = $1`, [institutionId])).rows[0].n;
+      const removed = { incidents: await count("incidents"), clients: await count("client_users"), accessLogs: await count("access_log") };
+      await c.query("DELETE FROM institutions WHERE id = $1", [institutionId]);
+      return removed;
+    });
   }
 
   // ---- incidents (always tenant-scoped) ----

@@ -369,15 +369,25 @@ const server = http.createServer(async (req, res) => {
       if (analyst.role !== "lead") return sendJSON(res, 403, { error: "only a lead can offboard an institution" });
       const inst = await store.getInstitutionBySlug(m[1]);
       if (!inst) return sendJSON(res, 404, { error: `unknown institution "${m[1]}"` });
-      if (url.searchParams.get("confirm") !== m[1]) {
-        return sendJSON(res, 400, { error: `destructive and irreversible — re-send with ?confirm=${m[1]} to permanently delete this institution and ALL its incidents, client users, and access logs` });
+      // STRONG confirm: require the exact institution NAME, not the path slug. The slug is already in
+      // the URL, so ?confirm=<slug> is trivially auto-echoed by any client; the name is not, so this
+      // is real friction against a mistyped-slug or a scripted accidental delete.
+      if (url.searchParams.get("confirm") !== inst.name) {
+        return sendJSON(res, 400, { error: `destructive and irreversible — re-send with ?confirm=<exact institution name> i.e. ?confirm=${encodeURIComponent(inst.name)} to permanently delete "${inst.name}" and ALL its incidents, client users, and access logs` });
       }
-      const result = await store.deleteInstitution(inst.id);
-      // Record the erasure in Raptor's append-only ledger (metadata only — a governed data-erasure event).
-      await gov.ingestEvents("veriark-soc", randomUUID(), [
-        { event_type: "institution_offboarded", event_payload: { actor: analyst.username, slug: m[1], incidents_deleted: result.incidents }, idempotency_key: `offboard:${inst.id}:${result.incidents}:${Date.now()}` },
-      ]).catch(() => {});
-      return sendJSON(res, 200, { deleted: { slug: m[1], name: inst.name, ...result } });
+      // PROVENANCE (fail-closed): record the erasure to Raptor's append-only ledger BEFORE destroying
+      // anything. An irreversible, compliance-relevant erasure that cannot be durably audited is
+      // REFUSED — never deleted silently. (Mirrors the approve() anchor-before-action invariant.)
+      // execution_id = inst.id + a stable idempotency_key → a retry is idempotent, not a 409.
+      try {
+        await gov.ingestEvents("veriark-soc", inst.id, [
+          { event_type: "institution_offboarded", event_payload: { actor: analyst.username, slug: inst.slug, name: inst.name }, idempotency_key: `offboard:${inst.id}` },
+        ]);
+      } catch (err) {
+        return sendJSON(res, 502, { error: `offboard refused: the erasure could not be anchored to Raptor's ledger, so nothing was deleted (${err.message})` });
+      }
+      const removed = await store.deleteInstitution(inst.id);
+      return sendJSON(res, 200, { deleted: { slug: inst.slug, name: inst.name, ...removed } });
     }
 
     // tenant-scoped incident routes

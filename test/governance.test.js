@@ -77,6 +77,8 @@ test("deleteInstitution cascades: incidents + client users + access logs removed
 
   const r = await store.deleteInstitution(a.id);
   assert.equal(r.incidents, 2, "returns the number of incidents removed");
+  assert.equal(r.clients, 1, "client users counted");
+  assert.equal(r.accessLogs, 1, "access logs counted");
   assert.equal(await store.getInstitutionBySlug("a"), null, "institution gone");
   for (const tbl of ["incidents", "client_users", "access_log"]) {
     const n = (await db.query(`SELECT count(*)::int AS n FROM ${tbl} WHERE institution_id = $1`, [a.id])).rows[0].n;
