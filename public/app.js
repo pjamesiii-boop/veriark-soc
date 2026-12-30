@@ -318,6 +318,7 @@ function renderDetail(i) {
     ${intelCard(i)}
     ${govCard(i)}
     ${action}
+    <div id="pbSection"></div>
     ${caseCard(i)}`;
 
   const ap = $("#approve");
@@ -359,6 +360,95 @@ function renderDetail(i) {
   };
   loadNotes(i);
   loadAlerts(i);
+  loadPlaybooks(i);
+}
+
+// ---- governed response playbooks (SOAR) on the incident detail ----
+const PB_STEP_ICON = { pending: "○", held: "◆", approving: "…", done: "✓", denied: "⛔", failed: "✗", skipped: "—" };
+async function loadPlaybooks(i) {
+  const el = $("#pbSection"); if (!el) return;
+  const slug = i.institution.slug;
+  const [runsR, catR] = await Promise.all([
+    api("GET", `/api/institutions/${slug}/incidents/${i.id}/playbook-runs`),
+    api("GET", "/api/playbooks"),
+  ]);
+  renderPlaybooks(i, (runsR.body && runsR.body.runs) || [], (catR.body && catR.body.playbooks) || []);
+}
+
+function pbStepRow(i, run, s) {
+  const sev = i.incident.severity;
+  const eligible = canApprove(me.role, sev);
+  let right = "";
+  if (s.status === "held") {
+    right = eligible
+      ? `<div class="pbacts"><button class="btn primary sm" data-approve="${s.id}">Approve</button><button class="btn sm" data-skip="${s.id}">Skip</button></div>`
+      : `<div class="pbgate">Needs a ${esc(minRoleFor(sev))} to approve · <button class="btn sm" data-skip="${s.id}">Skip</button></div>`;
+  } else if (s.status === "done") {
+    right = `<div class="pbev">${s.approval ? `by ${esc(s.approval.approver)}` : ""}${s.evidence ? ` · <span class="${s.evidence.anchored ? "s-ok" : "s-bad"}">evidence ${esc((s.evidence.hash || "").slice(0, 10))}…${s.evidence.anchored ? " ✓ anchored" : " ⚠ not anchored"}</span>` : ""}</div>`;
+  } else if (s.status === "denied") {
+    right = `<div class="pbev s-bad">denied by governance${s.detail ? ` · ${esc(s.detail)}` : ""}</div>`;
+  } else if (s.status === "failed") {
+    right = `<div class="pbev s-bad">failed${s.detail ? ` · ${esc(s.detail)}` : ""}</div>`;
+  } else if (s.status === "skipped") {
+    right = `<div class="pbev">${esc(s.detail || "skipped")}</div>`;
+  } else if (s.status === "pending") {
+    right = `<div class="pbev">queued</div>`;
+  } else if (s.status === "approving") {
+    right = `<div class="pbev">running…</div>`;
+  }
+  return `<div class="pbstep pb-${s.status}">
+    <span class="pbicon">${PB_STEP_ICON[s.status] || "•"}</span>
+    <div class="pbmain"><div class="pbtitle">${esc(s.title)}${s.autoSafe ? ` <span class="pbauto">auto · read-only</span>` : ""}</div>
+      ${s.decision && s.decision.reason ? `<div class="pbreason">${esc(s.decision.reason)}</div>` : ""}</div>
+    ${right}
+  </div>`;
+}
+
+function renderPlaybooks(i, runs, catalogue) {
+  const el = $("#pbSection"); if (!el) return;
+  const slug = i.institution.slug;
+  const runsHtml = runs.map((run) => {
+    const statusCls = run.status === "completed" ? "s-ok" : run.status === "aborted" ? "s-bad" : "s-held";
+    const done = run.steps.filter((s) => s.status === "done").length;
+    return `<div class="pbrun">
+      <div class="pbrunhead"><b>${esc(run.playbookName)}</b> <span class="pbrunstat ${statusCls}">${esc(run.status)}</span>
+        <span class="pbrunmeta">${done}/${run.steps.length} executed${run.createdBy ? ` · started by ${esc(run.createdBy)}` : ""}</span>
+        ${run.status === "running" ? `<button class="btn sm ghost" data-abort="${run.id}" style="margin-left:auto">Abort</button>` : ""}</div>
+      <div class="pbsteps">${run.steps.map((s) => pbStepRow(i, run, s)).join("")}</div>
+    </div>`;
+  }).join("");
+  const picker = `<div class="pbpick">
+      <select id="pbSelect">${catalogue.map((p) => `<option value="${esc(p.key)}">${esc(p.name)} — ${p.consequentialSteps} gated step${p.consequentialSteps === 1 ? "" : "s"}</option>`).join("")}</select>
+      <button class="btn primary" id="pbStart">Run playbook</button><span class="wizmsg" id="pbMsg"></span>
+    </div>`;
+  el.innerHTML = `<div class="card">
+    <h3>Governed response playbook</h3>
+    <div class="es" style="font-size:12.5px;margin-bottom:12px">A playbook runs as a sequence of steps — each consequential step is governed, approved by a human (by role), executed, and sealed as its own evidence. Read-only steps run automatically.</div>
+    ${runsHtml}
+    ${runs.some((r) => r.status === "running") ? "" : picker}
+  </div>`;
+
+  const start = $("#pbStart");
+  if (start) start.onclick = async () => {
+    const key = $("#pbSelect").value; const msg = $("#pbMsg");
+    msg.textContent = "Starting…"; start.disabled = true;
+    const r = await api("POST", `/api/institutions/${slug}/incidents/${i.id}/playbook`, { playbookKey: key });
+    if (r.status >= 400) { start.disabled = false; msg.textContent = (r.body && r.body.error) || `error ${r.status}`; msg.className = "wizmsg bad"; return; }
+    await loadPlaybooks(i);
+  };
+  for (const btn of el.querySelectorAll("[data-approve]")) btn.onclick = () => pbStepAction(i, "approve", btn.dataset.approve);
+  for (const btn of el.querySelectorAll("[data-skip]")) btn.onclick = () => pbStepAction(i, "skip", btn.dataset.skip);
+  for (const btn of el.querySelectorAll("[data-abort]")) btn.onclick = async () => {
+    await api("POST", `/api/institutions/${slug}/playbook-runs/${btn.dataset.abort}/abort`); await loadPlaybooks(i);
+  };
+}
+
+async function pbStepAction(i, kind, stepId) {
+  const slug = i.institution.slug;
+  const body = kind === "skip" ? { reason: "" } : undefined;
+  const r = await api("POST", `/api/institutions/${slug}/playbook-steps/${stepId}/${kind}`, body);
+  if (r.body && r.body.error) showError(r.body.error);
+  await loadPlaybooks(i);
 }
 
 // Notifications fired for this incident (new-incident + SLA triggers), newest delivery state per channel.

@@ -78,6 +78,20 @@ export class Db {
     }
   }
 
+  // withAdvisoryLockBlocking is the BLOCKING sibling of withAdvisoryLock: it WAITS for the lock on a
+  // dedicated connection, runs fn, releases. Used as a per-run mutex to serialize playbook advance/abort
+  // so they can't interleave (one must finish before the other starts). Acquire+release on the same backend.
+  async withAdvisoryLockBlocking(key, fn) {
+    const client = await this.pool.connect();
+    try {
+      await client.query("SELECT pg_advisory_lock(hashtextextended($1, 0))", [key]);
+      try { return await fn(); }
+      finally { await client.query("SELECT pg_advisory_unlock(hashtextextended($1, 0))", [key]).catch(() => {}); }
+    } finally {
+      client.release();
+    }
+  }
+
   // withInstitution runs fn inside a tx with the RLS scope GUC set to institutionId (set_config,
   // local to the tx, injection-safe). Under a NON-BYPASSING role this binds the incidents RLS policy
   // to this tenant; under a superuser/owner connection RLS is bypassed and the explicit institution_id

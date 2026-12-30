@@ -14,7 +14,9 @@ import { dirname, join, extname, normalize, sep } from "node:path";
 import { randomUUID } from "node:crypto";
 import { RaptorClient } from "./raptor.js";
 import { SOCEngine } from "./soc.js";
-import { MockSensor } from "./sensor.js";
+import { PlaybookEngine } from "./playbook.js";
+import { getPlaybook, playbookCatalogue } from "./playbooks.js";
+import { MockSensor, ProcuredSensor } from "./sensor.js";
 import { EvidencePackage } from "./evidence.js";
 import { Db } from "./db.js";
 import { IncidentStore } from "./store.js";
@@ -45,7 +47,11 @@ class StubGov {
 
 const live = Boolean(apiKey);
 const gov = live ? new RaptorClient({ baseUrl, apiKey }) : new StubGov();
-const eng = new SOCEngine({ gov, sensor: new MockSensor(), ledgerEnabled: live, product: "veriark-soc", operation });
+// Vendor-neutral response sensor, shared by the single-containment engine and the playbook engine.
+// Default = MockSensor (records, touches nothing); SOC_SENSOR=procured uses the inert real-connector seam.
+const sensor = process.env.SOC_SENSOR === "procured" ? new ProcuredSensor() : new MockSensor();
+const eng = new SOCEngine({ gov, sensor, ledgerEnabled: live, product: "veriark-soc", operation });
+const pbEngine = new PlaybookEngine({ gov, sensor, ledgerEnabled: live, product: "veriark-soc" });
 
 const db = new Db();
 const store = new IncidentStore(db);
@@ -226,6 +232,78 @@ async function createGovernedIncident(inst, canonical) {
     await store.setStatus(inst.id, row.id, "failed").catch(() => {});
     throw e;
   }
+}
+
+// ---- governed playbooks (SOAR) orchestration ----
+// Shape an incident row into the object the engines consume (incl. the threat-intel attrs for governance).
+function incidentForEngine(row) {
+  const enr = row.enrichment;
+  return {
+    id: row.ref, summary: row.summary, target: row.target, severity: row.severity, rule: row.rule,
+    detectedAt: toIso(row.detected_at), sources: row.sources ?? [],
+    intelWorst: enr ? enr.worst : null, intelMalicious: enr ? enr.maliciousCount : 0,
+  };
+}
+
+// advanceRun walks a run forward: authorize the next pending step; an auto-safe allowed step auto-executes
+// (still evidenced); a consequential step is HELD for a human and we stop; a governance-denied step is
+// recorded and the run continues; when no pending steps remain the run is completed. Always terminates
+// (every iteration moves a pending step to a non-pending state or returns).
+async function advanceRun(inst, incidentRow, run) {
+  // Per-run mutex: advance and abort serialize so they can't interleave (e.g. activating a step while an
+  // abort is skipping the run). Also prevents two advances from racing the same pending step.
+  return db.withAdvisoryLockBlocking(`veriark:pbrun:${run.id}`, () => advanceRunLocked(inst, incidentRow, run));
+}
+async function advanceRunLocked(inst, incidentRow, run) {
+  // Don't advance a run that is no longer running (e.g. aborted while we waited for the lock).
+  const cur = await store.getRun(inst.id, run.id);
+  if (!cur || cur.status !== "running") return;
+  const incident = incidentForEngine(incidentRow);
+  for (;;) {
+    const step = await store.nextPendingStep(inst.id, run.id);
+    if (!step) { await store.setRunStatus(inst.id, run.id, "completed"); return; }
+    const stepDef = { action: step.action, title: step.title, operation: step.operation, autoSafe: step.auto_safe };
+    let auth;
+    try { auth = await pbEngine.authorizeStep(stepDef, incident); }
+    catch (e) {
+      await store.updateStep(inst.id, step.id, { status: "failed", detail: e.message });
+      await store.setRunStatus(inst.id, run.id, "aborted");
+      return; // fail closed: a governance error halts the run
+    }
+    if (auth.status === "denied") {
+      await store.updateStep(inst.id, step.id, { status: "denied", execId: auth.execId, decision: auth.decision, detail: auth.decision.reason || "denied by governance" });
+      continue;
+    }
+    if (auth.status === "held") {
+      await store.updateStep(inst.id, step.id, { status: "held", execId: auth.execId, decision: auth.decision });
+      return; // await a human approval
+    }
+    // auto-safe + allowed → execute now (read-only, still governed + evidenced)
+    await store.updateStep(inst.id, step.id, { status: "approving", execId: auth.execId, decision: auth.decision });
+    const out = await pbEngine.executeStep({ step: stepDef, incident, decision: auth.decision, execId: auth.execId, approver: "auto" });
+    await store.updateStep(inst.id, step.id, { status: out.status, approval: out.approval, action: out.action, evidence: out.evidence, detail: out.detail });
+  }
+}
+
+function stepToView(s) {
+  return {
+    id: s.id, seq: s.seq, action: s.action, title: s.title, autoSafe: s.auto_safe, status: s.status,
+    decision: s.decision ? { allowed: s.decision.allowed, reason: s.decision.reason } : null,
+    approval: s.approval || null,
+    evidence: s.evidence ? { hash: s.evidence.hash, anchored: s.evidence.anchored, anchorNote: s.evidence.anchorNote } : null,
+    detail: s.detail || null,
+  };
+}
+function runToView(run) {
+  return {
+    id: run.id, playbookKey: run.playbook_key, playbookName: run.playbook_name, version: run.playbook_version,
+    status: run.status, createdBy: run.created_by, createdAt: run.created_at, steps: (run.steps || []).map(stepToView),
+  };
+}
+async function runViewById(instId, incidentId, runId) {
+  const runs = await store.listRunsForIncident(instId, incidentId);
+  const run = runs.find((r) => r.id === runId);
+  return run ? runToView(run) : null;
 }
 
 function sendJSON(res, code, obj) { res.writeHead(code, { "content-type": "application/json" }); res.end(JSON.stringify(obj)); }
@@ -754,6 +832,93 @@ const server = http.createServer(async (req, res) => {
       if (!inst) return sendJSON(res, 404, { error: `unknown institution "${m[1]}"` });
       if (!(await store.get(inst.id, m[2]))) return sendJSON(res, 404, { error: "incident not found" });
       return sendJSON(res, 200, { alerts: await store.alertsForIncident(inst.id, m[2]) });
+    }
+
+    // ---- governed response playbooks (SOAR) ----
+    // The library of available playbooks (any analyst may read).
+    if (req.method === "GET" && p === "/api/playbooks") {
+      return sendJSON(res, 200, { playbooks: playbookCatalogue() });
+    }
+    // Start a playbook run on an incident. Starting is not the consequential act (each step is gated on
+    // approval) so any analyst may start; the earned-autonomy ladder still gates every consequential step.
+    m = p.match(/^\/api\/institutions\/([^/]+)\/incidents\/([^/]+)\/playbook$/);
+    if (req.method === "POST" && m) {
+      const inst = await store.getInstitutionBySlug(m[1]);
+      if (!inst) return sendJSON(res, 404, { error: `unknown institution "${m[1]}"` });
+      const incRow = await store.get(inst.id, m[2]);
+      if (!incRow) return sendJSON(res, 404, { error: "incident not found" });
+      const b = await body(req);
+      const pb = getPlaybook(String(b.playbookKey ?? ""));
+      if (!pb) return sendJSON(res, 400, { error: "unknown playbook" });
+      const run = await store.createPlaybookRun(inst.id, { incidentId: incRow.id, playbook: pb, createdBy: analyst.username });
+      await store.logAccess({ institutionId: inst.id, actorKind: "analyst", actor: analyst.username, incidentId: incRow.id, action: "playbook_started", detail: `${pb.name} (${pb.key})` }).catch(() => {});
+      await advanceRun(inst, incRow, run);
+      return sendJSON(res, 201, { run: await runViewById(inst.id, incRow.id, run.id) });
+    }
+    // The governed response runs for an incident (with per-step decision + approval + evidence).
+    m = p.match(/^\/api\/institutions\/([^/]+)\/incidents\/([^/]+)\/playbook-runs$/);
+    if (req.method === "GET" && m) {
+      const inst = await store.getInstitutionBySlug(m[1]);
+      if (!inst) return sendJSON(res, 404, { error: `unknown institution "${m[1]}"` });
+      const runs = await store.listRunsForIncident(inst.id, m[2]);
+      return sendJSON(res, 200, { runs: runs.map(runToView) });
+    }
+    // Approve or skip a HELD step. Approve = execute it (ladder-gated on severity); skip = decline it (any
+    // analyst — a framed "do nothing" per step). Either way the run then advances to the next step.
+    m = p.match(/^\/api\/institutions\/([^/]+)\/playbook-steps\/([^/]+)\/(approve|skip)$/);
+    if (req.method === "POST" && m) {
+      const inst = await store.getInstitutionBySlug(m[1]);
+      if (!inst) return sendJSON(res, 404, { error: `unknown institution "${m[1]}"` });
+      const step = await store.getStep(inst.id, m[2]);
+      if (!step) return sendJSON(res, 404, { error: "step not found" });
+      if (step.status !== "held") return sendJSON(res, 409, { error: `step is "${step.status}", not held` });
+      const run = await store.getRun(inst.id, step.run_id);
+      const incRow = await store.get(inst.id, run.incident_id);
+      if (!incRow) return sendJSON(res, 404, { error: "incident not found" });
+
+      if (m[3] === "skip") {
+        const b = await body(req);
+        const reason = String(b.reason ?? "").trim().slice(0, 500);
+        // Guarded: only skip if still held (can't clobber an approve that just claimed the step).
+        const skipped = await store.skipStepIfHeld(inst.id, step.id, reason ? `skipped: ${reason}` : "skipped by analyst");
+        if (!skipped) return sendJSON(res, 409, { error: "step is no longer held (already in progress or closed)" });
+        await store.logAccess({ institutionId: inst.id, actorKind: "analyst", actor: analyst.username, incidentId: run.incident_id, action: "playbook_step_skipped", detail: `${step.action} (${run.playbook_key})` }).catch(() => {});
+        await advanceRun(inst, incRow, run);
+        return sendJSON(res, 200, { run: await runViewById(inst.id, run.incident_id, run.id) });
+      }
+
+      // approve → earned-autonomy ladder on the incident's severity (same gate as single containment)
+      if (!canApprove(analyst.role, incRow.severity)) {
+        return sendJSON(res, 403, { error: `approving a ${incRow.severity} step requires a ${minRoleFor(incRow.severity)} — your role is ${analyst.role}`, requiresRole: minRoleFor(incRow.severity) });
+      }
+      const claimed = await store.claimStep(inst.id, step.id); // at-most-once
+      if (!claimed) return sendJSON(res, 409, { error: "step is no longer held (already in progress or closed)" });
+      const stepDef = { action: step.action, title: step.title, operation: step.operation, autoSafe: step.auto_safe };
+      try {
+        const out = await pbEngine.executeStep({ step: stepDef, incident: incidentForEngine(incRow), decision: step.decision, execId: step.exec_id, approver: analyst.username });
+        await store.updateStep(inst.id, step.id, { status: out.status, approval: out.approval, action: out.action, evidence: out.evidence, approverAnalystId: analyst.id, detail: out.detail });
+        await store.logAccess({ institutionId: inst.id, actorKind: "analyst", actor: analyst.username, incidentId: run.incident_id, action: "playbook_step_approved", detail: `${step.action} → ${out.status} (${run.playbook_key})` }).catch(() => {});
+        if (out.status === "done" || out.status === "failed") await advanceRun(inst, incRow, run);
+        return sendJSON(res, 200, { run: await runViewById(inst.id, run.incident_id, run.id) });
+      } catch (e) {
+        await store.updateStep(inst.id, step.id, { status: "held" }); // anchor failed → release the claim for retry
+        return sendJSON(res, 200, { error: e.message, run: await runViewById(inst.id, run.incident_id, run.id) });
+      }
+    }
+    // Abort a run: remaining pending/held steps are skipped (recorded), the run is marked aborted.
+    m = p.match(/^\/api\/institutions\/([^/]+)\/playbook-runs\/([^/]+)\/abort$/);
+    if (req.method === "POST" && m) {
+      const inst = await store.getInstitutionBySlug(m[1]);
+      if (!inst) return sendJSON(res, 404, { error: `unknown institution "${m[1]}"` });
+      const run = await store.getRun(inst.id, m[2]);
+      if (!run) return sendJSON(res, 404, { error: "run not found" });
+      // Same per-run mutex as advanceRun: abort can't interleave with an in-flight advance.
+      await db.withAdvisoryLockBlocking(`veriark:pbrun:${run.id}`, async () => {
+        await store.abortRunSteps(inst.id, run.id);         // skip remaining pending/held (never 'approving')
+        await store.setRunStatus(inst.id, run.id, "aborted");
+      });
+      await store.logAccess({ institutionId: inst.id, actorKind: "analyst", actor: analyst.username, incidentId: run.incident_id, action: "playbook_aborted", detail: `${run.playbook_key}` }).catch(() => {});
+      return sendJSON(res, 200, { run: await runViewById(inst.id, run.incident_id, run.id) });
     }
 
     if (req.method === "GET") return serveStatic(res, p);

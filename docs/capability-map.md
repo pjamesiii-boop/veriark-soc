@@ -45,7 +45,7 @@ _Last graded: 2026-12-30, at commit after per-engagement SLA windows (`7278685`)
 | B3 | Hard anchor-before-containment (refuse if unanchored) | ✅ | `soc.js` approve anchors in Raptor before sensor acts |
 | B4 | Recomputable SHA-256 evidence package, ledger-anchored | ✅ | `evidence.js`, `report.js`, anchor-or-refuse |
 | B5 | QA sign-off / separation of duties (approver ≠ QA) | ✅ | qa route, `canQA` |
-| B6 | SOAR / governed multi-step playbooks (codified, gated response sequences) | ⛔ | response is single containment action; no playbook orchestration |
+| B6 | SOAR / governed multi-step playbooks (codified, gated response sequences) | ✅ | versioned playbook library; a run is a step sequence where EACH consequential step is independently Raptor-authorized → human-gated (earned-autonomy ladder) → executed → evidence-anchored; auto-safe steps auto-run (still evidenced); per-run mutex + at-most-once step claim; stepper UI (migration 013) |
 | B7 | Governed agentic SOC (AI triage/investigation under the gate + evidence spine) | ⛔ | **frontier leapfrog** — no autonomous investigation yet |
 
 ## C. Operations (actually running the SOC)
@@ -94,8 +94,8 @@ _Last graded: 2026-12-30, at commit after per-engagement SLA windows (`7278685`)
 
 **Tier 2 — SOC depth (makes the service substantive):**
 4. ~~A5 Threat-intel enrichment~~ ✅ shipped 2026-12-30
-5. **B6 SOAR / governed playbooks** ← next
-6. A4 Detection/correlation rules (SIEM-lite)
+5. ~~B6 SOAR / governed playbooks~~ ✅ shipped 2026-12-30
+6. **A4 Detection/correlation rules (SIEM-lite)** ← next
 7. A6 Searchable event/log store
 
 **Tier 3 — Reporting & governance surface:**
@@ -115,4 +115,8 @@ heavy client-portal traffic: stop chaining low-value read events through the glo
 checkpoint/paginate verification (adversarial A7, non-blocking); **A5 enrichment limits** — IOC
 extraction covers IPv4/domain/sha256/md5 (no URL or IPv6 yet), a dotted-quad is inherently ambiguous
 with a version string (guarded for the obvious v-prefix/netmask cases), and the provider runs before the
-dedup short-circuit so a duplicate-alert burst re-looks-up (a real paid feed would want dedup-first caching).
+dedup short-circuit so a duplicate-alert burst re-looks-up (a real paid feed would want dedup-first caching);
+**B6 playbook follow-ups** — custom per-client playbook authoring (library is code-defined today); an
+optional halt-on-failure / dependent-step mode (steps currently continue past a denied/failed step,
+honestly surfaced); lead-gating `abort` (any analyst may abort today — it only skips remaining steps, no
+execution).

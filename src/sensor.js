@@ -15,6 +15,12 @@ export class MockSensor {
     this.calls.push(`contain:${target}`);
     return { vendor: this.vendor(), action: "contain", target, vendorRef: `mock-ref-${target}` };
   }
+  // act performs an arbitrary response action (a playbook step) against a target. Same return shape as
+  // contain; the engine — never the sensor — decides which actions are consequential and need a gate.
+  async act(_ctx, { action, target }) {
+    this.calls.push(`${action}:${target}`);
+    return { vendor: this.vendor(), action, target, vendorRef: `mock-ref-${action}-${target}` };
+  }
 }
 
 // ProcuredSensor is the real-connector placeholder. It stays inert until Veriark wires the
@@ -24,6 +30,11 @@ export class ProcuredSensor {
   constructor(cfg = {}) { this.#cfg = cfg; }
   vendor() { return this.#cfg.vendor ?? "procured-sensor"; }
   async contain() {
+    throw new Error(
+      "ProcuredSensor: not configured — wire the client's actual response tool + credentials before use"
+    );
+  }
+  async act() {
     throw new Error(
       "ProcuredSensor: not configured — wire the client's actual response tool + credentials before use"
     );

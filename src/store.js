@@ -610,6 +610,107 @@ export class IncidentStore {
     }
     return out;
   }
+
+  // ---- governed response playbooks (SOAR) ----
+
+  // Create a run + all its steps (pending), atomically, for an incident this tenant owns. `playbook` is a
+  // library template { key, name, version, steps:[{action,title,autoSafe}] }. operation = soc.<action>.
+  async createPlaybookRun(institutionId, { incidentId, playbook, createdBy }) {
+    return this.db.withTx(async (c) => {
+      const run = (await c.query(
+        `INSERT INTO playbook_runs (institution_id, incident_id, playbook_key, playbook_name, playbook_version, created_by)
+         VALUES ($1,$2,$3,$4,$5,$6) RETURNING *`,
+        [institutionId, incidentId, playbook.key, playbook.name, playbook.version, createdBy || null])).rows[0];
+      for (let i = 0; i < playbook.steps.length; i++) {
+        const s = playbook.steps[i];
+        await c.query(
+          `INSERT INTO playbook_steps (run_id, institution_id, seq, action, title, operation, auto_safe)
+           VALUES ($1,$2,$3,$4,$5,$6,$7)`,
+          [run.id, institutionId, i + 1, s.action, s.title, `soc.${s.action}`, !!s.autoSafe]);
+      }
+      return run;
+    });
+  }
+
+  async getRun(institutionId, runId) {
+    return (await this.db.query(
+      "SELECT * FROM playbook_runs WHERE institution_id = $1 AND id = $2", [institutionId, runId])).rows[0] ?? null;
+  }
+
+  async getRunSteps(institutionId, runId) {
+    return (await this.db.query(
+      "SELECT * FROM playbook_steps WHERE institution_id = $1 AND run_id = $2 ORDER BY seq ASC", [institutionId, runId])).rows;
+  }
+
+  // Runs for an incident, each with its steps — the UI's view of an incident's governed response.
+  async listRunsForIncident(institutionId, incidentId) {
+    const runs = (await this.db.query(
+      "SELECT * FROM playbook_runs WHERE institution_id = $1 AND incident_id = $2 ORDER BY created_at ASC", [institutionId, incidentId])).rows;
+    for (const r of runs) r.steps = await this.getRunSteps(institutionId, r.id);
+    return runs;
+  }
+
+  async getStep(institutionId, stepId) {
+    return (await this.db.query(
+      "SELECT * FROM playbook_steps WHERE institution_id = $1 AND id = $2", [institutionId, stepId])).rows[0] ?? null;
+  }
+
+  async nextPendingStep(institutionId, runId) {
+    return (await this.db.query(
+      "SELECT * FROM playbook_steps WHERE institution_id = $1 AND run_id = $2 AND status = 'pending' ORDER BY seq ASC LIMIT 1",
+      [institutionId, runId])).rows[0] ?? null;
+  }
+
+  // Atomically claim a 'held' step for approval (at-most-once, mirrors incident claim()) — exactly one of
+  // N concurrent approvers wins; losers get null.
+  async claimStep(institutionId, stepId) {
+    const r = await this.db.query(
+      `UPDATE playbook_steps SET status = 'approving', updated_at = now()
+       WHERE institution_id = $1 AND id = $2 AND status = 'held' RETURNING *`, [institutionId, stepId]);
+    return r.rows[0] ?? null;
+  }
+
+  // Skip a step ONLY if it is still held (guarded, like claimStep) — so a skip racing an approve can't
+  // clobber an in-flight 'approving' step. Returns the row, or null if it was no longer held.
+  async skipStepIfHeld(institutionId, stepId, detail) {
+    const r = await this.db.query(
+      `UPDATE playbook_steps SET status = 'skipped', detail = $3, updated_at = now()
+       WHERE institution_id = $1 AND id = $2 AND status = 'held' RETURNING *`, [institutionId, stepId, detail]);
+    return r.rows[0] ?? null;
+  }
+
+  // Abort: atomically skip every step still PENDING or HELD (never an 'approving' step mid-execute).
+  async abortRunSteps(institutionId, runId) {
+    await this.db.query(
+      `UPDATE playbook_steps SET status = 'skipped', detail = COALESCE(detail, 'run aborted'), updated_at = now()
+       WHERE institution_id = $1 AND run_id = $2 AND status IN ('pending','held')`, [institutionId, runId]);
+  }
+
+  // Persist a step's new state. `evidence` may be a live EvidencePackage (flattened via evidenceJson).
+  async updateStep(institutionId, stepId, { status, execId, decision, approval, action, evidence, approverAnalystId, detail } = {}) {
+    const r = await this.db.query(
+      `UPDATE playbook_steps SET
+         status = COALESCE($3, status),
+         exec_id = COALESCE($4, exec_id),
+         decision = COALESCE($5, decision),
+         approval = COALESCE($6, approval),
+         action_result = COALESCE($7, action_result),
+         evidence = COALESCE($8, evidence),
+         approver_analyst_id = COALESCE($9, approver_analyst_id),
+         detail = COALESCE($10, detail),
+         updated_at = now()
+       WHERE institution_id = $1 AND id = $2 RETURNING *`,
+      [institutionId, stepId, status ?? null, execId ?? null, jsonOrNull(decision), jsonOrNull(approval),
+       jsonOrNull(action), evidence ? JSON.stringify(evidenceJson(evidence)) : null, approverAnalystId ?? null, detail ?? null]);
+    return r.rows[0] ?? null;
+  }
+
+  async setRunStatus(institutionId, runId, status) {
+    const r = await this.db.query(
+      "UPDATE playbook_runs SET status = $3, updated_at = now() WHERE institution_id = $1 AND id = $2 RETURNING *",
+      [institutionId, runId, status]);
+    return r.rows[0] ?? null;
+  }
 }
 
 function jsonOrNull(v) { return v == null ? null : JSON.stringify(v); }
