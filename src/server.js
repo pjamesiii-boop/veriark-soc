@@ -282,12 +282,15 @@ const server = http.createServer(async (req, res) => {
       const { token, hash } = newSessionToken();
       await store.createSession(hash, a.id, new Date(Date.now() + SESSION_TTL_S * 1000));
       setSessionCookie(res, req, token, SESSION_TTL_S);
+      await store.logAccess({ actorKind: "analyst", actor: a.username, action: "operator_login", detail: `role ${a.role}` }).catch(() => {});
       return sendJSON(res, 200, { analyst: publicAnalyst(a) });
     }
     if (req.method === "POST" && p === "/api/auth/logout") {
+      const who = await currentAnalyst(req); // resolve the actor before we drop the session
       const tok = parseCookies(req)["vsoc_session"];
       if (tok) await store.deleteSession(sessionTokenHash(tok));
       setSessionCookie(res, req, "", 0);
+      if (who) await store.logAccess({ actorKind: "analyst", actor: who.username, action: "operator_logout" }).catch(() => {});
       return sendJSON(res, 200, { ok: true });
     }
     if (req.method === "GET" && p === "/api/auth/me") {
@@ -409,7 +412,9 @@ const server = http.createServer(async (req, res) => {
         if (!/^[a-z0-9][a-z0-9-]{0,58}[a-z0-9]$/.test(slug)) {
           return sendJSON(res, 400, { error: "slug must be 2–60 chars: lowercase letters, numbers, and single dashes" });
         }
-        return sendJSON(res, 200, { institution: await store.createInstitution({ name: nm, slug, raptorTenant: b.raptorTenant ?? null }) });
+        const created = await store.createInstitution({ name: nm, slug, raptorTenant: b.raptorTenant ?? null });
+        await store.logAccess({ institutionId: created.id, actorKind: "analyst", actor: analyst.username, action: "institution_created", detail: `onboarded ${nm} (${slug})` }).catch(() => {});
+        return sendJSON(res, 200, { institution: created });
       }
     }
 
@@ -451,7 +456,8 @@ const server = http.createServer(async (req, res) => {
       try { updated = await store.setAnalystRole(m[1], b.role); }
       catch (e) { if (e.code === "LAST_LEAD") return sendJSON(res, 409, { error: "cannot demote the last lead — promote another lead first" }); throw e; }
       if (!updated) return sendJSON(res, 404, { error: "analyst not found" });
-      // audit the privilege change to Raptor's append-only ledger
+      // audit the privilege change to BOTH the local tamper-evident log and Raptor's append-only ledger
+      await store.logAccess({ actorKind: "analyst", actor: analyst.username, action: "role_change", detail: `set ${updated.username} → ${updated.role}` }).catch(() => {});
       await gov.ingestEvents("veriark-soc", randomUUID(), [
         { event_type: "analyst_role_change", event_payload: { actor: analyst.username, subject: updated.username, new_role: updated.role }, idempotency_key: `role:${updated.id}:${updated.role}:${Date.now()}` },
       ]).catch(() => {});
@@ -511,6 +517,17 @@ const server = http.createServer(async (req, res) => {
       return sendJSON(res, 200, { accessLog: await store.listAccessLog(inst.id, url.searchParams.get("limit")) });
     }
 
+    // Cross-client operator AUDIT feed — every consequential action across all clients + global events.
+    if (req.method === "GET" && p === "/api/audit") {
+      if (analyst.role !== "lead") return sendJSON(res, 403, { error: "only a lead can review the operator audit log" });
+      return sendJSON(res, 200, { audit: await store.listAuditLog({ limit: url.searchParams.get("limit") }) });
+    }
+    // Verify the audit hash chain — proves no chained entry was altered, reordered, or deleted.
+    if (req.method === "GET" && p === "/api/audit/verify") {
+      if (analyst.role !== "lead") return sendJSON(res, 403, { error: "only a lead can verify the audit log" });
+      return sendJSON(res, 200, { result: await store.verifyAuditChain() });
+    }
+
     // Offboard / purge an institution — permanently delete it and ALL its incidents/clients/logs.
     // Lead-only + require ?confirm=<slug> so a destructive call can never be made by accident.
     m = p.match(/^\/api\/institutions\/([^/]+)$/);
@@ -535,6 +552,9 @@ const server = http.createServer(async (req, res) => {
       } catch (err) {
         return sendJSON(res, 502, { error: `offboard refused: the erasure could not be sealed to the ledger, so nothing was deleted (${err.message})` });
       }
+      // Audit the offboard BEFORE deleting, so the record is written while the institution_id is valid;
+      // the FK then DETACHES it (→ NULL) rather than erasing it. The offboard is thus permanently recorded.
+      await store.logAccess({ institutionId: inst.id, actorKind: "analyst", actor: analyst.username, action: "institution_offboarded", detail: `offboarded ${inst.name} (${inst.slug})` }).catch(() => {});
       const removed = await store.deleteInstitution(inst.id);
       return sendJSON(res, 200, { deleted: { slug: inst.slug, name: inst.name, ...removed } });
     }
@@ -584,6 +604,7 @@ const server = http.createServer(async (req, res) => {
       }
       const updated = await store.qaSignoff(inst.id, m[2], analyst);
       if (!updated) return sendJSON(res, 409, { error: "could not QA-sign (state changed)" });
+      await store.logAccess({ institutionId: inst.id, actorKind: "analyst", actor: analyst.username, incidentId: updated.id, action: "qa_signoff", detail: `QA sign-off on ${updated.ref}` }).catch(() => {});
       await gov.ingestEvents("veriark-soc", updated.exec_id, [
         { event_type: "qa_signoff", event_payload: { reviewer: analyst.username, evidence_hash: updated.evidence?.hash }, idempotency_key: `${updated.exec_id}:qa_signoff` },
       ]).catch(() => {});
@@ -601,7 +622,9 @@ const server = http.createServer(async (req, res) => {
         const row = await store.get(inst.id, id);
         if (!row) return sendJSON(res, 404, { error: "incident not found" });
         if (row.status !== "held") return sendJSON(res, 409, { error: `incident is "${row.status}", not held` });
-        return sendJSON(res, 200, { incident: rowToView(await store.setStatus(inst.id, id, "rejected")) });
+        const rejected = await store.setStatus(inst.id, id, "rejected");
+        await store.logAccess({ institutionId: inst.id, actorKind: "analyst", actor: analyst.username, incidentId: id, action: "reject", detail: `declined containment of ${rejected.ref}` }).catch(() => {});
+        return sendJSON(res, 200, { incident: rowToView(rejected) });
       }
 
       const row0 = await store.get(inst.id, id);
@@ -621,14 +644,18 @@ const server = http.createServer(async (req, res) => {
       const state = rowToState(claimed);
       try {
         await eng.approve(state, analyst.username);
-        return sendJSON(res, 200, { incident: rowToView(await store.update(inst.id, id, state, analyst.id)) });
+        const final = await store.update(inst.id, id, state, analyst.id);
+        await store.logAccess({ institutionId: inst.id, actorKind: "analyst", actor: analyst.username, incidentId: id, action: "approve", detail: `approved containment of ${final.ref} → ${final.status}` }).catch(() => {});
+        return sendJSON(res, 200, { incident: rowToView(final) });
       } catch (e) {
         if (state.status === "resolved" || state.status === "failed" || state.action) {
           await store.update(inst.id, id, state, analyst.id);
         } else {
           await store.setStatus(inst.id, id, "held");
         }
-        return sendJSON(res, 200, { incident: rowToView(await store.get(inst.id, id)), error: e.message });
+        const after = await store.get(inst.id, id);
+        await store.logAccess({ institutionId: inst.id, actorKind: "analyst", actor: analyst.username, incidentId: id, action: "approve", detail: `approved ${after.ref}; containment ${after.status} (${e.message})` }).catch(() => {});
+        return sendJSON(res, 200, { incident: rowToView(after), error: e.message });
       }
     }
 
@@ -642,6 +669,8 @@ const server = http.createServer(async (req, res) => {
       if (b.analystId && !(await store.getAnalystById(b.analystId))) return sendJSON(res, 400, { error: "unknown analyst" });
       const updated = await store.assignIncident(inst.id, m[2], b.analystId ?? null); // null clears the assignment
       if (!updated) return sendJSON(res, 404, { error: "incident not found" });
+      const assignee = b.analystId ? (await store.getAnalystById(b.analystId)) : null;
+      await store.logAccess({ institutionId: inst.id, actorKind: "analyst", actor: analyst.username, incidentId: m[2], action: "assign", detail: assignee ? `assigned ${updated.ref} to ${assignee.username}` : `unassigned ${updated.ref}` }).catch(() => {});
       return sendJSON(res, 200, { incident: rowToView(updated) });
     }
     m = p.match(/^\/api\/institutions\/([^/]+)\/incidents\/([^/]+)\/notes$/);
@@ -656,6 +685,7 @@ const server = http.createServer(async (req, res) => {
         if (!text) return sendJSON(res, 400, { error: "a note can't be empty" });
         if (text.length > 4000) return sendJSON(res, 400, { error: "note too long (max 4000 characters)" });
         const note = await store.addNote(inst.id, m[2], { authorAnalystId: analyst.id, authorName: analyst.display_name, body: text });
+        await store.logAccess({ institutionId: inst.id, actorKind: "analyst", actor: analyst.username, incidentId: m[2], action: "note_added", detail: "added a case note" }).catch(() => {});
         return sendJSON(res, 201, { note });
       }
     }

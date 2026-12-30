@@ -156,6 +156,31 @@
   .wizdone{text-align:center;padding:12px 0}
   .wizdone .big{font-size:22px;color:var(--greenink);font-weight:700;margin-bottom:6px}
   .curlbox{background:#0b1526;border:1px solid var(--line2);border-radius:8px;padding:12px 14px;font-family:ui-monospace,Menlo,monospace;font-size:12px;color:var(--muted);white-space:pre-wrap;word-break:break-all;line-height:1.5;margin-bottom:8px}
+  /* Audit log */
+  .audit{max-width:1100px}
+  .audhead{display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap;margin-bottom:4px}
+  .audhead h3{margin:0;font-size:20px;color:var(--ink)}
+  .verifybar{display:flex;align-items:center;gap:12px;flex-wrap:wrap;padding:14px 16px;border-radius:var(--r-lg);margin:14px 0 6px;border:1px solid var(--line)}
+  .verifybar.ok{background:rgba(46,224,138,.1);border-color:rgba(46,224,138,.35)}
+  .verifybar.bad{background:rgba(255,93,108,.1);border-color:rgba(255,93,108,.4)}
+  .verifybar.checking{background:var(--panel)}
+  .verifybar .vicon{font-size:20px}
+  .verifybar .vmain{font-weight:700;font-size:14px;color:var(--ink)}
+  .verifybar.ok .vmain{color:var(--greenink)} .verifybar.bad .vmain{color:#ffb3bd}
+  .verifybar .vsub{font-size:12px;color:var(--muted)}
+  .verifybar .spacer{flex:1}
+  .audnote{color:var(--faint);font-size:11.5px;line-height:1.5;max-width:80ch;margin:2px 0 14px}
+  .audtable{width:100%;border-collapse:collapse;font-size:13px}
+  .audtable th{text-align:left;font-size:11px;letter-spacing:.03em;text-transform:uppercase;color:var(--faint);font-weight:600;padding:8px 12px;border-bottom:1px solid var(--line2);position:sticky;top:0;background:var(--bg,#0b1424)}
+  .audtable td{padding:9px 12px;border-bottom:1px solid var(--line);color:var(--muted);vertical-align:top}
+  .audtable tr:hover td{background:rgba(255,255,255,.02)}
+  .audtable .t-time{white-space:nowrap;font-variant-numeric:tabular-nums;color:var(--faint)}
+  .audtable .t-actor{color:var(--ink);font-weight:500}
+  .audtable .t-act{white-space:nowrap}
+  .actpill{display:inline-block;padding:2px 9px;border-radius:999px;font-size:11.5px;font-weight:600;background:#16233c;color:var(--ink);border:1px solid var(--line2)}
+  .actpill.danger{background:rgba(255,93,108,.12);color:#ffb3bd;border-color:rgba(255,93,108,.3)}
+  .actpill.approve{background:rgba(46,224,138,.12);color:var(--greenink);border-color:rgba(46,224,138,.3)}
+  .actpill.global{background:rgba(255,122,24,.1);color:var(--amber);border-color:rgba(255,122,24,.3)}
   .alertline{display:flex;flex-wrap:wrap;gap:6px 14px;margin-top:8px;font-size:12.5px;color:var(--muted)}
   .alertline .ok{color:var(--greenink)} .alertline .bad{color:#ffb3bd} .alertline .skip{color:var(--faint)}
   .slai input:focus-visible{outline:2px solid var(--blue);outline-offset:1px}
@@ -206,6 +231,7 @@
       <button class="btn ghost" id="logout">Sign out</button>
     </div>
     <button class="btn" id="onboardBtn" hidden>＋ Onboard client</button>
+    <button class="btn" id="auditBtn" hidden>🛡 Audit</button>
     <button class="btn" id="metricsBtn">📊 Metrics</button>
     <button class="btn primary" id="simulate">⚡ Simulate incoming alert</button>
   </header>

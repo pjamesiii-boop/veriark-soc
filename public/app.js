@@ -10,6 +10,7 @@ let roster = [];         // analyst roster (for assignment)
 let rosterById = {};     // id -> display name
 let metricsOpen = false; // the SLA/metrics dashboard is showing (vs incident detail)
 let onboardState = null; // the client-onboarding wizard's step state (lead only), null when not onboarding
+let auditOpen = false;   // the operator audit log is showing (lead only)
 
 async function api(method, path, body) {
   const r = await fetch(path, { method, credentials: "same-origin", headers: { "content-type": "application/json" }, body: body ? JSON.stringify(body) : undefined });
@@ -40,15 +41,18 @@ async function boot() {
   if (!cfg.live) live.style.filter = "grayscale(.5)";
 
   await loadInstitutions("__all__");
-  $("#inst").onchange = () => { currentSlug = $("#inst").value; selected = null; metricsOpen = false; onboardState = null; refresh(); };
+  $("#inst").onchange = () => { currentSlug = $("#inst").value; selected = null; metricsOpen = false; onboardState = null; auditOpen = false; refresh(); };
 
   const ro = (await api("GET", "/api/analysts")).body;
   roster = ro.analysts || [];
   rosterById = Object.fromEntries(roster.map((a) => [a.id, a.displayName || a.display_name || a.username]));
 
   $("#simulate").onclick = simulate;
-  $("#metricsBtn").onclick = () => { metricsOpen = true; selected = null; onboardState = null; renderQueue(); renderMetrics(); };
-  if (me.role === "lead") { const ob = $("#onboardBtn"); ob.hidden = false; ob.onclick = () => renderOnboard(true); }
+  $("#metricsBtn").onclick = () => { metricsOpen = true; selected = null; onboardState = null; auditOpen = false; renderQueue(); renderMetrics(); };
+  if (me.role === "lead") {
+    const ob = $("#onboardBtn"); ob.hidden = false; ob.onclick = () => renderOnboard(true);
+    const ab = $("#auditBtn"); ab.hidden = false; ab.onclick = () => { auditOpen = true; metricsOpen = false; onboardState = null; selected = null; renderQueue(); renderAudit(); };
+  }
   await refresh();
 }
 
@@ -97,6 +101,7 @@ async function refresh() {
   $("#queueHead").textContent = `Triage queue — ${scope}${held ? ` · ${held} awaiting approval` : ""}${trunc}`;
   renderQueue();
   if (onboardState) renderOnboard(false);
+  else if (auditOpen) renderAudit();
   else if (metricsOpen) renderMetrics();
   else if (selected) { const s = incidents.find((i) => i.id === selected); if (s) renderDetail(s); else showEmpty(); }
   else showEmpty();
@@ -161,7 +166,7 @@ function renderQueue() {
       <div class="r">${badge(i.status)}${slaChip(i.sla)}</div>
     </div>`).join("");
   for (const el of list.querySelectorAll(".inc")) {
-    const open = () => { metricsOpen = false; onboardState = null; selected = el.dataset.id; renderQueue(); renderDetail(incidents.find((i) => i.id === selected)); };
+    const open = () => { metricsOpen = false; onboardState = null; auditOpen = false; selected = el.dataset.id; renderQueue(); renderDetail(incidents.find((i) => i.id === selected)); };
     el.onclick = open;
     el.onkeydown = (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); open(); } };
   }
@@ -671,6 +676,61 @@ function wireOnboard() {
       if (fin) fin.onclick = async () => { onboardState = null; await loadInstitutions("__all__"); await refresh(); };
     }
   }
+}
+
+// ---- Operator audit log (lead only): complete coverage, tamper-evident, with a watchable integrity check ----
+const AUDIT_LABEL = {
+  operator_login: "Signed in", operator_logout: "Signed out", role_change: "Changed role",
+  approve: "Approved containment", reject: "Declined containment", qa_signoff: "QA sign-off",
+  assign: "Assigned case", note_added: "Added note",
+  institution_created: "Onboarded client", institution_offboarded: "Offboarded client",
+  client_user_created: "Created client login", engagement_set: "Updated engagement",
+  alert: "Alert sent", purge: "Retention purge", listed: "Viewed incidents", viewed_report: "Viewed report",
+};
+const auditLabel = (a) => AUDIT_LABEL[a] || a;
+const GLOBAL_ACTIONS = ["operator_login", "operator_logout", "role_change"];
+const auditPillClass = (a) => a === "approve" ? "approve"
+  : ["reject", "institution_offboarded", "purge"].includes(a) ? "danger"
+  : GLOBAL_ACTIONS.includes(a) ? "global" : "";
+const fmtTime = (t) => new Date(t).toLocaleString(undefined, { year: "numeric", month: "short", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit" });
+const auditClientCell = (r) => r.institution_name ? esc(r.institution_name)
+  : `<span style="color:var(--faint)">${GLOBAL_ACTIONS.includes(r.action) ? "Platform" : "(removed client)"}</span>`;
+
+async function renderAudit() {
+  const el = $("#detail");
+  el.innerHTML = `<div class="audit"><div class="audhead"><h3>Operator audit log</h3></div>
+    <div class="verifybar checking"><span class="vicon">⏳</span><span class="vmain">Verifying integrity…</span></div></div>`;
+  const [feed, verify] = await Promise.all([api("GET", "/api/audit?limit=200"), api("GET", "/api/audit/verify")]);
+  renderAuditView((feed.body && feed.body.audit) || [], verify.body && verify.body.result);
+}
+
+function renderAuditView(rows, v) {
+  const el = $("#detail");
+  v = v || {};
+  const bar = v.ok
+    ? `<div class="verifybar ok"><span class="vicon">✓</span><div><div class="vmain">Audit integrity verified — chain intact</div><div class="vsub">${v.verified} entr${v.verified === 1 ? "y" : "ies"} recomputed; nothing altered, reordered, or deleted${v.preChain ? ` · ${v.preChain} earlier entr${v.preChain === 1 ? "y" : "ies"} predate the chain` : ""}</div></div><div class="spacer"></div><button class="btn" id="reverify">Re-verify</button></div>`
+    : `<div class="verifybar bad"><span class="vicon">✗</span><div><div class="vmain">Audit chain BROKEN — tampering detected</div><div class="vsub">${v.verified || 0} verified, then entry ${v.brokenAt ? v.brokenAt.position : "?"} (“${esc(auditLabel(v.brokenAt && v.brokenAt.action || ""))}”) doesn’t match — a recorded entry was altered or removed</div></div><div class="spacer"></div><button class="btn" id="reverify">Re-verify</button></div>`;
+  const tbody = rows.length ? rows.map((r) => `
+    <tr>
+      <td class="t-time">${esc(fmtTime(r.at))}</td>
+      <td class="t-actor">${esc(r.actor)}</td>
+      <td class="t-act"><span class="actpill ${auditPillClass(r.action)}">${esc(auditLabel(r.action))}</span></td>
+      <td>${auditClientCell(r)}</td>
+      <td>${r.detail ? esc(r.detail) : ""}</td>
+    </tr>`).join("") : `<tr><td colspan="5" style="color:var(--faint);padding:20px">No operator actions recorded yet.</td></tr>`;
+  el.innerHTML = `<div class="audit">
+    <div class="audhead"><h3>Operator audit log</h3><span style="font-size:12px;color:var(--faint)">${rows.length} most recent action${rows.length === 1 ? "" : "s"}, across all clients</span></div>
+    ${bar}
+    <div class="audnote">Every consequential operator action is recorded here and hash-chained — each entry commits to the one before it, so any later edit, reordering, or deletion of a recorded entry breaks verification. Entries from before integrity was enabled sit outside the chain. (The chain proves recorded entries are untampered; it cannot invent an entry a failed write never made.)</div>
+    <table class="audtable"><thead><tr><th>Time</th><th>Actor</th><th>Action</th><th>Client</th><th>Detail</th></tr></thead><tbody>${tbody}</tbody></table>
+  </div>`;
+  const rv = $("#reverify");
+  if (rv) rv.onclick = async () => {
+    const vb = document.querySelector(".verifybar");
+    if (vb) vb.outerHTML = `<div class="verifybar checking"><span class="vicon">⏳</span><span class="vmain">Re-verifying the chain…</span></div>`;
+    const res = await api("GET", "/api/audit/verify");
+    renderAuditView(rows, res.body && res.body.result);
+  };
 }
 
 boot();

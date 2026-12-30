@@ -70,7 +70,7 @@ test("retention is ENFORCED: incidents past the window are purged, recent kept, 
   assert.ok(log.find((l) => l.action === "purge" && /30-day/.test(l.detail)), "the purge is logged for review");
 });
 
-test("deleteInstitution cascades: incidents + client users + access logs removed, incident count returned", async () => {
+test("deleteInstitution: incidents + client users CASCADE; the audit trail is RETAINED (detached), not erased", async () => {
   const a = await store.createInstitution({ name: "A", slug: "a" });
   await store.createIngested(a.id, canon("x1"), randomUUID(), "soc.contain");
   await store.createIngested(a.id, canon("x2"), randomUUID(), "soc.contain");
@@ -80,12 +80,18 @@ test("deleteInstitution cascades: incidents + client users + access logs removed
   const r = await store.deleteInstitution(a.id);
   assert.equal(r.incidents, 2, "returns the number of incidents removed");
   assert.equal(r.clients, 1, "client users counted");
-  assert.equal(r.accessLogs, 1, "access logs counted");
+  assert.equal(r.auditRetained, 1, "audit entries retained (detached), not erased");
   assert.equal(await store.getInstitutionBySlug("a"), null, "institution gone");
-  for (const tbl of ["incidents", "client_users", "access_log"]) {
+  for (const tbl of ["incidents", "client_users"]) {
     const n = (await db.query(`SELECT count(*)::int AS n FROM ${tbl} WHERE institution_id = $1`, [a.id])).rows[0].n;
     assert.equal(n, 0, `${tbl} cascaded to 0`);
   }
+  // the audit row SURVIVES the offboard, keeping its original institution_id (immutable — no FK to null it),
+  // so the hash chain stays valid (the record that this client existed, and was deleted, is permanent).
+  const kept = (await db.query("SELECT count(*)::int AS n FROM access_log WHERE institution_id = $1 AND actor = 'c@a'", [a.id])).rows[0].n;
+  assert.equal(kept, 1, "the client's audit row is retained with its original institution_id");
+  const v = await store.verifyAuditChain();
+  assert.equal(v.ok, true, "offboard does NOT break the audit chain (institution_id is immutable in the log)");
 });
 
 test("listAll: cross-client triage — carries institution name + slug, awaiting-approval sorts first", async () => {

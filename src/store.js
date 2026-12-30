@@ -10,6 +10,18 @@ import { randomBytes, createHash, timingSafeEqual } from "node:crypto";
 
 const sha256hex = (s) => createHash("sha256").update(s).digest("hex");
 
+// Canonical serialization of an audit entry for hashing — FIXED key order + explicit null normalization,
+// so the hash is stable and reproducible on read-back (the same function runs at write and at verify).
+const auditCanonical = (e) => JSON.stringify({
+  institution_id: e.institutionId ?? null,
+  actor_kind: e.actorKind,
+  actor: e.actor,
+  incident_id: e.incidentId ?? null,
+  action: e.action,
+  detail: e.detail ?? null,
+  at: e.at,
+});
+
 export class IncidentStore {
   constructor(db) { this.db = db; }
 
@@ -58,7 +70,9 @@ export class IncidentStore {
   async deleteInstitution(institutionId) {
     return this.db.withTx(async (c) => {
       const count = async (tbl) => (await c.query(`SELECT count(*)::int AS n FROM ${tbl} WHERE institution_id = $1`, [institutionId])).rows[0].n;
-      const removed = { incidents: await count("incidents"), clients: await count("client_users"), accessLogs: await count("access_log") };
+      // incidents + client_users CASCADE (erased); access_log DETACHES (institution_id → NULL) so the
+      // tamper-evident audit — including the record of this offboard — is RETAINED, not destroyed.
+      const removed = { incidents: await count("incidents"), clients: await count("client_users"), auditRetained: await count("access_log") };
       await c.query("DELETE FROM institutions WHERE id = $1", [institutionId]);
       return removed;
     });
@@ -505,15 +519,61 @@ export class IncidentStore {
         WHERE i.status IN ('ingesting','held','approving') AND i.sla_due_at IS NOT NULL`)).rows;
   }
 
-  async logAccess({ institutionId, actorKind, actor, incidentId = null, action, detail = null }) {
+  // logAccess appends a TAMPER-EVIDENT audit entry: one global hash chain over every recorded action
+  // (hash = sha256(prev_hash || canonical(entry))). A blocking per-chain advisory lock serializes writers
+  // so the chain can't fork under concurrency. Best-effort by design — an audit write must never roll back
+  // the action it records — so a write failure is logged, not thrown. (The chain detects TAMPERING of
+  // written rows; it cannot detect an entry that was never written — see verifyAuditChain's contract.)
+  async logAccess({ institutionId = null, actorKind, actor, incidentId = null, action, detail = null }) {
     try {
-      await this.db.query(
-        `INSERT INTO access_log (institution_id, actor_kind, actor, incident_id, action, detail)
-         VALUES ($1,$2,$3,$4,$5,$6)`, [institutionId, actorKind, actor, incidentId, action, detail]);
+      const at = new Date().toISOString();
+      await this.db.withTx(async (c) => {
+        await c.query("SELECT pg_advisory_xact_lock(hashtextextended('veriark:audit_chain', 0))"); // blocking — serialize the chain
+        const tail = (await c.query("SELECT hash FROM access_log WHERE hash IS NOT NULL ORDER BY id DESC LIMIT 1")).rows[0];
+        const prev = tail ? tail.hash : "GENESIS";
+        const hash = sha256hex(prev + auditCanonical({ institutionId, actorKind, actor, incidentId, action, detail, at }));
+        await c.query(
+          `INSERT INTO access_log (institution_id, actor_kind, actor, incident_id, action, detail, at, prev_hash, hash)
+           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
+          [institutionId, actorKind, actor, incidentId, action, detail, at, prev, hash]);
+      });
     } catch (e) {
-      // never let an audit-log write break the primary request — but DON'T swallow it silently
-      console.warn("[access-log] write failed:", e.message);
+      console.warn("[audit-log] write failed:", e.message);
     }
+  }
+
+  // Cross-client operator audit feed (newest first). LEFT JOIN so offboarded (detached) rows still show,
+  // carrying the client name where it still exists. Operator-scope read (lead-gated at the route).
+  async listAuditLog({ limit = 200 } = {}) {
+    const n = Math.min(Math.max(Number(limit) || 200, 1), 1000);
+    return (await this.db.query(
+      `SELECT a.id, a.institution_id, i.name AS institution_name, i.slug AS institution_slug,
+              a.actor_kind, a.actor, a.incident_id, a.action, a.detail, a.at, (a.hash IS NOT NULL) AS chained
+         FROM access_log a LEFT JOIN institutions i ON i.id = a.institution_id
+        ORDER BY a.id DESC LIMIT $1`, [n])).rows;
+  }
+
+  // Recompute the whole hash chain and report whether it is intact. Contract: proves no CHAINED row was
+  // altered, reordered, or deleted; it does NOT prove completeness (a best-effort write that never landed
+  // leaves no gap). Rows predating the chain (hash IS NULL) are excluded and reported separately.
+  async verifyAuditChain() {
+    const rows = (await this.db.query(
+      `SELECT id, institution_id, actor_kind, actor, incident_id, action, detail, at, prev_hash, hash
+         FROM access_log WHERE hash IS NOT NULL ORDER BY id ASC`)).rows;
+    const preChain = (await this.db.query("SELECT count(*)::int AS n FROM access_log WHERE hash IS NULL")).rows[0].n;
+    let prev = "GENESIS";
+    for (let i = 0; i < rows.length; i++) {
+      const r = rows[i];
+      const expect = sha256hex(prev + auditCanonical({
+        institutionId: r.institution_id, actorKind: r.actor_kind, actor: r.actor,
+        incidentId: r.incident_id, action: r.action, detail: r.detail, at: new Date(r.at).toISOString(),
+      }));
+      if (r.prev_hash !== prev || r.hash !== expect) {
+        return { ok: false, verified: i, total: rows.length, preChain, brokenAt: { id: r.id, position: i + 1, action: r.action, at: r.at } };
+      }
+      prev = r.hash;
+    }
+    return { ok: true, verified: rows.length, total: rows.length, preChain };
   }
 
   async listAccessLog(institutionId, limit = 100) {
