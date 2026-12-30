@@ -100,10 +100,10 @@ function badge(st) { const [c, t] = STATUS[st] || ["b-rejected", String(st).toUp
 
 // --- plain-language translation: never show internal tokens/codes on the glass (USER-GRADE Pillar 4) ---
 const OP_LABEL = { process_stop: "Stop the malicious process", "soc.contain": "Contain the endpoint (isolate the host)" };
-const opLabel = (op) => OP_LABEL[op] || "Contain the endpoint";
+const opLabel = (op) => OP_LABEL[op] || (op ? String(op).replace(/[._]/g, " ") : "the recommended action"); // never assume "Contain" for an unmapped op — misrepresents the real action
 const EVENT_LABEL = { alert_received: "Alert received", governance_decision: "Risk assessed, decision recorded", action_held: "Held for human approval", action_approved: "Approved by analyst", action_executed: "Containment carried out", evidence_emitted: "Evidence record sealed", qa_signoff: "Quality sign-off by a lead" };
 const eventLabel = (e) => EVENT_LABEL[e] || String(e).replace(/_/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
-const reasonLabel = (r) => !r ? "" : /stub/i.test(r) ? "demo mode — no live governance connected" : ({ policy_rule_matched: "matched an approved response policy", policy_default_deny: "no policy permits this — blocked by default", no_active_policy: "no active policy — blocked by default" })[r] || r;
+const reasonLabel = (r) => !r ? "" : /stub/i.test(r) ? "demo mode — no live governance connected" : ({ policy_rule_matched: "matched an approved response policy", policy_default_deny: "no policy permits this — blocked by default", no_active_policy: "no active policy — blocked by default" })[r] || String(r).replace(/[._]/g, " ");
 const toolLabel = (v) => v === "mock-sensor" ? "simulated — no live security tool connected" : (v || "—");
 
 function minsTo(iso) { return Math.round((new Date(iso).getTime() - Date.now()) / 60000); }
@@ -147,9 +147,11 @@ function govCard(i) {
 
 function evidenceCard(i) {
   const e = i.evidence; const c = e.content; const anchored = e.anchored;
-  // Honest per-step label: "in the ledger ✓" ONLY when the package actually anchored; else "recorded locally".
+  // The chain lists the steps; anchor status is stated ONCE at the package level below. The evidence
+  // package carries only a package-level `anchored` flag — a per-row ✓ would falsely imply per-event seal
+  // precision and, on a partial-anchor failure, mislabel already-sealed early steps as "local".
   const chain = (c.chainOfCustody.events || []).map((ev, n) =>
-    `<li><span class="n">${n + 1}</span><span>${esc(eventLabel(ev))}</span><span class="${anchored ? "ok" : "pend"}">${anchored ? "in the ledger ✓" : "recorded locally"}</span></li>`).join("");
+    `<li><span class="n">${n + 1}</span><span>${esc(eventLabel(ev))}</span></li>`).join("");
   return `<div class="card flash"><h3>Evidence record</h3>
     <div class="kv"><span class="l">Response carried out</span><span class="v">Contained ${esc(i.action.target)} · <span class="muted">${esc(toolLabel(i.action.vendor))}</span></span></div>
     <div class="kv"><span class="l">Approved by</span><span class="v">${esc(c.approval.approver)}</span></div>
@@ -180,7 +182,7 @@ function qaCard(i) {
   const why = me.role !== "lead" ? "Awaiting QA sign-off by a lead (Head of Delivery)."
     : me.id === i.approverId ? "You approved this containment — separation of duties means a different lead must QA-sign it."
     : "Awaiting QA sign-off by a lead.";
-  return `<div class="qa"><h3>QA sign-off — the evidence floor</h3><div class="note">${esc(why)}</div></div>`;
+  return `<div class="qa"><h3>Quality sign-off</h3><div class="note">${esc(why)}</div></div>`;
 }
 
 function renderDetail(i) {

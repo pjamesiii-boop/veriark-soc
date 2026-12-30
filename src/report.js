@@ -29,8 +29,8 @@ const SOURCE_LABEL = { crowdstrike: "CrowdStrike Falcon", generic: "Direct / web
 // Plain-language translation for the client deliverable — no internal operation codes or tool names on
 // a board/auditor-facing document (USER-GRADE Pillar 4 / Design Baseline §11).
 const OP_LABELS = { process_stop: "Stop the malicious process", "soc.contain": "Contain the endpoint (isolate the host)" };
-const opLabel = (op) => OP_LABELS[op] || "Contain the endpoint";
-const reasonLabel = (r) => !r ? "" : /stub/i.test(r) ? "demo mode — no live governance connected" : ({ policy_rule_matched: "matched an approved response policy", policy_default_deny: "no policy permits this — blocked by default", no_active_policy: "no active policy — blocked by default" })[r] || r;
+const opLabel = (op) => OP_LABELS[op] || (op ? String(op).replace(/[._]/g, " ") : "the recommended action");
+const reasonLabel = (r) => !r ? "" : /stub/i.test(r) ? "demo mode — no live governance connected" : ({ policy_rule_matched: "matched an approved response policy", policy_default_deny: "no policy permits this — blocked by default", no_active_policy: "no active policy — blocked by default" })[r] || String(r).replace(/[._]/g, " ");
 const toolLabel = (v) => !v ? "—" : v === "mock-sensor" ? "simulated — no live security tool connected" : v;
 
 const RECOMPUTE_STEPS = [
@@ -120,8 +120,8 @@ const fmt = (d) => { try { return new Date(d).toISOString().replace("T", " ").re
 
 export function renderReportHTML(r) {
   const row = (l, v) => `<div class="row"><span class="l">${esc(l)}</span><span class="v">${v}</span></div>`;
-  const sealed = Boolean(r.integrity && r.integrity.anchored);
-  const timeline = r.timeline.map((t) => `<li><span class="seq">${t.seq}</span><div><div class="te">${esc(t.label)}</div><div class="tc">${sealed ? "sealed in the append-only ledger ✓" : "recorded locally — not sealed to the ledger"}</div></div></li>`).join("");
+  // Steps only; package-level seal status is stated once in the header pill + §7 (no false per-event precision).
+  const timeline = r.timeline.map((t) => `<li><span class="seq">${t.seq}</span><div><div class="te">${esc(t.label)}</div></div></li>`).join("");
   const sources = (r.custody.sources || []).map((s) => `<li>${esc(s)}</li>`).join("") || "<li>—</li>";
   const steps = r.integrity ? r.integrity.recomputeSteps.map((s, i) => `<li>${esc(s)}</li>`).join("") : "";
   const signoff = r.signoff.signed

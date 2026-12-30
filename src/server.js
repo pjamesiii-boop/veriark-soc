@@ -384,7 +384,7 @@ const server = http.createServer(async (req, res) => {
           { event_type: "institution_offboarded", event_payload: { actor: analyst.username, slug: inst.slug, name: inst.name }, idempotency_key: `offboard:${inst.id}` },
         ]);
       } catch (err) {
-        return sendJSON(res, 502, { error: `offboard refused: the erasure could not be anchored to Raptor's ledger, so nothing was deleted (${err.message})` });
+        return sendJSON(res, 502, { error: `offboard refused: the erasure could not be sealed to the ledger, so nothing was deleted (${err.message})` });
       }
       const removed = await store.deleteInstitution(inst.id);
       return sendJSON(res, 200, { deleted: { slug: inst.slug, name: inst.name, ...removed } });
