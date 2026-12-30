@@ -21,3 +21,11 @@ GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO veriark_soc_app;
 -- privileges attach to FUTURE owner-created tables (migration 007+). Otherwise add `FOR ROLE <owner>`.
 ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO veriark_soc_app;
 ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT USAGE, SELECT ON SEQUENCES TO veriark_soc_app;
+
+-- APPEND-ONLY enforcement for case_notes (created by migration 008, run as owner). Run this AFTER 008.
+-- The app role gets SELECT + INSERT only — never UPDATE/DELETE — so a note can't be edited or removed by
+-- the application, matching the append-only contract (the product is tamper-evidence; "append-only" must
+-- be a DB property, not just the absence of a UI button). FK ON DELETE CASCADE still purges notes on
+-- incident/institution deletion — cascade runs with the constraint's privilege, not the app role's — so
+-- retention + right-to-erasure are unaffected. Verified in prod 2026-12-29.
+REVOKE UPDATE, DELETE ON case_notes FROM veriark_soc_app;
