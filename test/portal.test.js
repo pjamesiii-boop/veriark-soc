@@ -78,6 +78,12 @@ test("RLS ACTUALLY ENFORCES under a NON-BYPASSING role (SET ROLE) — scoped by 
   assert.ok(asSuper.length >= 2, "superuser bypasses RLS and sees all tenants");
 });
 
+test("RLS is ENABLED and FORCEd on incidents (owner-proof) — migration 007 matches hardened prod", async () => {
+  const r = (await db.query("SELECT relrowsecurity, relforcerowsecurity FROM pg_class WHERE relname = 'incidents'")).rows[0];
+  assert.equal(r.relrowsecurity, true, "RLS enabled on incidents");
+  assert.equal(r.relforcerowsecurity, true, "RLS FORCEd — even the table owner is subject to the tenant policy");
+});
+
 test("client report is redacted: role labels, no internal UUIDs, no raw content — but same verifiable hash", () => {
   const content = {
     incident: { id: "INC", summary: "C2", target: "T", severity: "critical", detectedAt: "2026-12-29T12:00:00.000Z", rule: "C2" },
