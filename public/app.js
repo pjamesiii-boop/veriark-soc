@@ -155,6 +155,35 @@ function slaChip(sla) {
   return `<span class="sla sla-${esc(sla.state)}">${esc(txt)}</span>`;
 }
 
+// At-a-glance intel chip for the triage queue — only shown when an alert carries an adverse indicator,
+// so known-malicious alerts jump out of the list. (The full breakdown is on the incident detail.)
+const VERDICT_LABEL = { malicious: "Known malicious", suspicious: "Suspicious", clean: "Clean", unknown: "No intel" };
+function intelChip(enr) {
+  if (!enr || (enr.worst !== "malicious" && enr.worst !== "suspicious")) return "";
+  const n = enr.worst === "malicious" ? enr.maliciousCount : enr.suspiciousCount;
+  const sim = enr.simulated ? " (sim)" : "";
+  return `<span class="iverd iv-${enr.worst}">⚑ ${n} ${enr.worst === "malicious" ? "malicious" : "suspicious"} IOC${n === 1 ? "" : "s"}${sim}</span>`;
+}
+
+// Full threat-intel card for the incident detail — the extracted indicators + their reputation. Honest:
+// when the provider is simulated (no real feed wired), it says so loudly.
+function intelCard(i) {
+  const enr = i.enrichment;
+  if (!enr) return `<div class="card"><h3>Threat intelligence</h3><div class="es" style="font-size:13px">No indicators (IPs, domains, file hashes) were found in this alert to enrich.</div></div>`;
+  const rows = (enr.indicators || []).map((r) => `
+    <div class="iocrow">
+      <span class="iverd iv-${esc(r.verdict)}">${esc(VERDICT_LABEL[r.verdict] || r.verdict)}</span>
+      <div class="iocmain"><span class="ioctype">${esc(r.typeLabel || r.type)}</span><code class="iocval">${esc(r.value)}</code>${r.private ? `<span class="iocpriv">internal</span>` : ""}</div>
+      <div class="iocdetail">${esc(r.detail || "")}</div>
+    </div>`).join("");
+  const worstClass = enr.worst === "malicious" ? "bad" : enr.worst === "suspicious" ? "warn" : "ok";
+  return `<div class="card">
+    <h3>Threat intelligence ${enr.simulated ? `<span class="simbadge" title="No live threat-intel feed is connected; these verdicts are simulated for demonstration.">SIMULATED FEED</span>` : ""}</h3>
+    <div class="intelsum intelsum-${worstClass}">${esc(enr.summary)}</div>
+    <div class="ioclist">${rows}</div>
+  </div>`;
+}
+
 function renderQueue() {
   const list = $("#list");
   if (!incidents.length) { list.innerHTML = ""; return; }
@@ -163,7 +192,7 @@ function renderQueue() {
       <span class="sev ${esc(i.incident.severity)}" aria-hidden="true"></span>
       <div><div class="t">${esc(i.incident.summary)}</div>
         <div class="m"><b class="client">${esc(i.institution ? i.institution.name : "")}</b> · ${esc(i.ref)} · ${esc(i.incident.target)} · ${esc(i.incident.severity)}${i.assignedAnalystId ? ` · <span class="assignee">${esc(rosterById[i.assignedAnalystId] || "assigned")}</span>` : ""}</div></div>
-      <div class="r">${badge(i.status)}${slaChip(i.sla)}</div>
+      <div class="r">${badge(i.status)}${slaChip(i.sla)}${intelChip(i.enrichment)}</div>
     </div>`).join("");
   for (const el of list.querySelectorAll(".inc")) {
     const open = () => { metricsOpen = false; onboardState = null; auditOpen = false; selected = el.dataset.id; renderQueue(); renderDetail(incidents.find((i) => i.id === selected)); };
@@ -286,6 +315,7 @@ function renderDetail(i) {
       <div class="kv"><span class="l">Intake source</span><span class="v">${esc(sourceLabel(i.incident.source))}${i.incident.externalId ? ` · <span class="mono">${esc(i.incident.externalId)}</span>` : ""}</span></div>
       <div class="alertline" id="alertLine"></div>
     </div>
+    ${intelCard(i)}
     ${govCard(i)}
     ${action}
     ${caseCard(i)}`;

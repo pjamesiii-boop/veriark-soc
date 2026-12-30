@@ -33,7 +33,7 @@ _Last graded: 2026-12-30, at commit after per-engagement SLA windows (`7278685`)
 | A2 | Authenticated ingest endpoint (per institution) | ✅ | `POST /api/institutions/:slug/ingest`, dedup + gapless refs |
 | A3 | Containment connectors (real response tools) | 🧪 | `sensor.js` MockSensor works; `ProcuredSensor` inert until wired — **vendor-neutral by design** |
 | A4 | Detection engineering / correlation rules (SIEM-lite) | ⛔ | SOC has no own-detections; relies entirely on upstream alerts |
-| A5 | Threat-intel enrichment (IOC/reputation/context at ingest) | ⛔ | no enrichment; decisions made on raw alert fields only |
+| A5 | Threat-intel enrichment (IOC/reputation/context at ingest) | ✅ | IOCs (IP/domain/hash) extracted at ingest + reputation-scored; vendor-neutral provider (simulated default, inert procured seam); enrichment feeds the governance `authorize` call + the analyst view (threat-intel card + triage chip), honestly labeled simulated; timeout-bounded (migration 012) |
 | A6 | Searchable event/log store + query | ⛔ | incidents are stored; raw telemetry is not searchable |
 
 ## B. Governed response (the moat)
@@ -93,8 +93,8 @@ _Last graded: 2026-12-30, at commit after per-engagement SLA windows (`7278685`)
 3. ~~C7 Operator action audit (complete + tamper-evident)~~ ✅ shipped 2026-12-30 — **Tier 1 complete**
 
 **Tier 2 — SOC depth (makes the service substantive):**
-4. **A5 Threat-intel enrichment** ← next
-5. B6 SOAR / governed playbooks
+4. ~~A5 Threat-intel enrichment~~ ✅ shipped 2026-12-30
+5. **B6 SOAR / governed playbooks** ← next
 6. A4 Detection/correlation rules (SIEM-lite)
 7. A6 Searchable event/log store
 
@@ -112,4 +112,7 @@ customer-driven at engagement time); SLA per-engagement follow-up (partial-contr
 **audit-chain scale** (C7) — the single global advisory lock serializes every audit write and
 `verifyAuditChain` loads the whole chain in memory; fine at current operator/client volume, but before
 heavy client-portal traffic: stop chaining low-value read events through the global lock and
-checkpoint/paginate verification (adversarial A7, non-blocking).
+checkpoint/paginate verification (adversarial A7, non-blocking); **A5 enrichment limits** — IOC
+extraction covers IPv4/domain/sha256/md5 (no URL or IPv6 yet), a dotted-quad is inherently ambiguous
+with a version string (guarded for the obvious v-prefix/netmask cases), and the provider runs before the
+dedup short-circuit so a duplicate-alert burst re-looks-up (a real paid feed would want dedup-first caching).

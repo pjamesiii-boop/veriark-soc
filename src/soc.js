@@ -66,6 +66,9 @@ export class SOCEngine {
         target: incident.target,
         severity: incident.severity,
         rule: incident.rule,
+        // Threat-intel context so governance can gate on enrichment (e.g. escalate/deny on a known-malicious
+        // indicator). Only sent when the alert carried indicators — scalars, so a policy can match on them.
+        ...(incident.intelWorst ? { intel_worst: incident.intelWorst, intel_malicious: incident.intelMalicious ?? 0 } : {}),
       });
     } catch (err) {
       // Fail CLOSED: a governance error never results in an action.

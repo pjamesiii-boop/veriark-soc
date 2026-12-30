@@ -20,6 +20,8 @@ import { Db } from "./db.js";
 import { IncidentStore } from "./store.js";
 import { slaState, SLA_MINUTES, validSlaWindows } from "./sla.js";
 import { normalize as normalizeAlert } from "./normalize.js";
+import { extractIocs } from "./ioc.js";
+import { MockIntelProvider, ProcuredIntelProvider, enrichIndicators } from "./intel.js";
 import { Notifier, alertPayload, webhookBlockedReason } from "./notify.js";
 import { buildReport, renderReportHTML } from "./report.js";
 import { TRUST_FLOOR } from "./trust-floor.js";
@@ -47,6 +49,10 @@ const eng = new SOCEngine({ gov, sensor: new MockSensor(), ledgerEnabled: live, 
 
 const db = new Db();
 const store = new IncidentStore(db);
+
+// Threat-intel enrichment provider (vendor-neutral). Default = simulated (clearly labeled); set
+// SOC_INTEL_PROVIDER=procured to use the real-connector seam once a client's feed is wired.
+const intel = process.env.SOC_INTEL_PROVIDER === "procured" ? new ProcuredIntelProvider() : new MockIntelProvider();
 
 // ---- alerting ----
 const notifier = new Notifier();
@@ -132,15 +138,15 @@ async function runSlaSweep() {
 }
 
 const SCENARIOS = [
-  { summary: "C2 beacon from a finance workstation to a known-bad host", target: "WS-FIN-07", severity: "critical", rule: "C2 beacon to 185.220.x.x", sources: ["EDR detection #4471", "threat-intel: 185.220.x.x (C2)"] },
-  { summary: "Credential-stuffing burst against the VPN gateway", target: "VPN-GW-02", severity: "high", rule: "Auth: 240 failed logins / 5 min", sources: ["SIEM auth events", "GeoIP anomaly: 6 countries"] },
-  { summary: "Ransomware pre-stage: shadow-copy deletion on a file server", target: "SRV-FILES-11", severity: "critical", rule: "vssadmin delete shadows", sources: ["EDR process tree", "behavioral: encryptor pattern"] },
-  { summary: "Data-staging to an unsanctioned cloud bucket", target: "WS-HR-23", severity: "medium", rule: "Large egress to unknown S3", sources: ["DLP egress monitor", "netflow spike 4.2 GB"] },
+  { summary: "C2 beacon from a finance workstation to a known-bad host", target: "WS-FIN-07", severity: "critical", rule: "C2 beacon to 185.220.101.5", sources: ["EDR detection #4471", "DNS lookup: evil-c2.example"], indicators: ["185.220.101.5", "evil-c2.example"] },
+  { summary: "Credential-stuffing burst against the VPN gateway", target: "VPN-GW-02", severity: "high", rule: "Auth: 240 failed logins / 5 min", sources: ["SIEM auth events", "source IP 193.142.146.35"], indicators: ["193.142.146.35"] },
+  { summary: "Ransomware pre-stage: shadow-copy deletion on a file server", target: "SRV-FILES-11", severity: "critical", rule: "vssadmin delete shadows", sources: ["EDR process tree", "dropper SHA-256 e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", "staging host malware-drop.example"], indicators: ["e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", "malware-drop.example"] },
+  { summary: "Data-staging to an unsanctioned cloud bucket", target: "WS-HR-23", severity: "medium", rule: "Large egress to unknown endpoint", sources: ["DLP egress monitor", "egress to 203.0.113.77 (data-exfil.example)"], indicators: ["203.0.113.77", "data-exfil.example"] },
 ];
 let seq = 0;
 function sampleAlert() {
   const s = SCENARIOS[seq++ % SCENARIOS.length];
-  return { id: `sim-${randomUUID()}`, description: s.summary, host: s.target, severity: s.severity, rule_name: s.rule, sources: s.sources, detected_at: new Date().toISOString() };
+  return { id: `sim-${randomUUID()}`, description: s.summary, host: s.target, severity: s.severity, rule_name: s.rule, sources: s.sources, indicators: s.indicators, detected_at: new Date().toISOString() };
 }
 
 const toIso = (d) => new Date(d).toISOString();
@@ -160,6 +166,7 @@ function rowToView(row) {
     qa: row.qa ?? null, approverId: row.approver_analyst_id ?? null,
     assignedAnalystId: row.assigned_analyst_id ?? null,
     sla: { dueAt: row.sla_due_at, state: slaState(row) },
+    enrichment: row.enrichment ?? null,
   };
 }
 
@@ -174,10 +181,40 @@ function rowToState(row) {
 async function createGovernedIncident(inst, canonical) {
   const execId = randomUUID();
   const op = operation || "soc.contain";
-  const { row, created } = await store.createIngested(inst.id, canonical, execId, op);
+  // A5 — threat-intel enrichment: extract indicators from the alert's text (+ any explicit ones) and
+  // resolve their reputation BEFORE persistence, so the stored incident and the governance decision both
+  // see enriched signal. Best-effort: enrichment is context, never a gate on ingest (a provider failure
+  // must not drop the alert).
+  let enrichment = null;
+  try {
+    const iocs = extractIocs({
+      texts: [canonical.summary, canonical.rule, canonical.target, ...(canonical.sources ?? [])],
+      explicit: canonical.indicators ?? [],
+    });
+    // Bounded: a (future, networked) intel provider that hangs must not stall ingest — enrichment is
+    // best-effort context, so we race it against a timeout and degrade to no-enrichment on timeout.
+    if (iocs.length) {
+      const timeoutMs = Number(process.env.SOC_INTEL_TIMEOUT_MS || 4000);
+      let timer;
+      try {
+        enrichment = await Promise.race([
+          enrichIndicators(intel, iocs),
+          new Promise((_, rej) => { timer = setTimeout(() => rej(new Error(`intel enrichment timed out after ${timeoutMs}ms`)), timeoutMs); }),
+        ]);
+      } finally { clearTimeout(timer); } // don't leave a dangling timer on the fast path
+    }
+  } catch (e) {
+    console.warn("[enrichment] failed:", e.message);
+  }
+  const { row, created } = await store.createIngested(inst.id, canonical, execId, op, enrichment);
   if (!created) return { row, created: false };
   try {
-    const incident = { id: row.ref, summary: row.summary, target: row.target, severity: row.severity, rule: row.rule, detectedAt: toIso(row.detected_at), sources: row.sources ?? [] };
+    const incident = {
+      id: row.ref, summary: row.summary, target: row.target, severity: row.severity, rule: row.rule,
+      detectedAt: toIso(row.detected_at), sources: row.sources ?? [],
+      intelWorst: enrichment ? enrichment.worst : null, // feed governance the reputation whenever the alert had indicators
+      intelMalicious: enrichment ? enrichment.maliciousCount : 0,
+    };
     const state = await eng.handle(incident, { execId });
     const updated = await store.applyDecision(inst.id, row.id, state);
     const finalRow = updated ?? (await store.get(inst.id, row.id));
@@ -275,7 +312,7 @@ const server = http.createServer(async (req, res) => {
   try {
     // ---- public: config ----
     if (req.method === "GET" && p === "/api/config") {
-      return sendJSON(res, 200, { live, baseUrl: live ? baseUrl : null, operation: operation || "soc.contain", operatorAlertConfigured: Boolean(operatorWebhook) });
+      return sendJSON(res, 200, { live, baseUrl: live ? baseUrl : null, operation: operation || "soc.contain", operatorAlertConfigured: Boolean(operatorWebhook), intelProvider: intel.name, intelSimulated: intel.simulated });
     }
     // ---- public: the published trust floor (guarantees, human-gates, data handling, what we will NOT do) ----
     if (req.method === "GET" && p === "/api/trust-floor") return sendJSON(res, 200, { trustFloor: TRUST_FLOOR });

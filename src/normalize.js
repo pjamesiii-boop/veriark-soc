@@ -43,6 +43,7 @@ export const ADAPTERS = {
       severity: normalizeSeverity(a.severity ?? a.sev ?? a.priority ?? "medium"),
       rule: str(a.rule ?? a.rule_name ?? a.detection ?? a.signature ?? ""),
       sources: arr(a.sources) ?? [a.source_system, a.sensor].filter(Boolean).map(str),
+      indicators: arr(a.indicators ?? a.iocs) ?? [], // explicit IOCs a structured source provides (optional)
       detectedAt: iso(a.detected_at ?? a.timestamp ?? a.time),
     };
   },

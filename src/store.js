@@ -273,7 +273,7 @@ export class IncidentStore {
   // BEFORE governance runs — so the row always exists ahead of any Raptor ledger event (no orphans).
   // Idempotent: a repeated (institution, dedup_key) returns the existing incident with created=false,
   // so webhook retries never create duplicates. Returns { row, created }.
-  async createIngested(institutionId, canonical, execId, operation) {
+  async createIngested(institutionId, canonical, execId, operation, enrichment = null) {
     return this.db.withTx(async (c) => {
       // Serialize creates for THIS institution (per-tenant advisory lock, auto-released at tx end) so
       // the dedup check + seq bump + insert are race-free — a concurrent duplicate never consumes a
@@ -297,13 +297,13 @@ export class IncidentStore {
       const ins = await c.query(
         `INSERT INTO incidents
            (institution_id, ref, exec_id, operation, status, severity, summary, target, rule, sources,
-            detected_at, sla_due_at, source, external_id, dedup_key)
-         VALUES ($1,$2,$3,$4,'ingesting',$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)
+            detected_at, sla_due_at, source, external_id, dedup_key, enrichment)
+         VALUES ($1,$2,$3,$4,'ingesting',$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)
          ON CONFLICT (institution_id, dedup_key) WHERE dedup_key IS NOT NULL DO NOTHING
          RETURNING *`,
         [institutionId, ref, execId, operation, canonical.severity, canonical.summary, canonical.target,
          canonical.rule || null, JSON.stringify(canonical.sources ?? []), canonical.detectedAt, due,
-         canonical.source, canonical.externalId, canonical.dedupKey]);
+         canonical.source, canonical.externalId, canonical.dedupKey, enrichment ? JSON.stringify(enrichment) : null]);
       if (ins.rows[0]) return { row: ins.rows[0], created: true };
 
       const winner = (await c.query(
