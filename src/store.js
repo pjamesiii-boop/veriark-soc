@@ -50,6 +50,15 @@ export class IncidentStore {
     return (await this.db.query("SELECT * FROM institutions WHERE slug = $1", [slug])).rows[0] ?? null;
   }
 
+  // Offboard an institution: permanently delete it and ALL its data. The FK constraints cascade
+  // (incidents, client_users, client_sessions, access_log all REFERENCE institutions ON DELETE CASCADE).
+  // Returns the incident count removed. (Raptor's append-only ledger is immutable and unaffected.)
+  async deleteInstitution(institutionId) {
+    const n = (await this.db.query("SELECT count(*)::int AS n FROM incidents WHERE institution_id = $1", [institutionId])).rows[0].n;
+    await this.db.query("DELETE FROM institutions WHERE id = $1", [institutionId]);
+    return { incidents: n };
+  }
+
   // ---- incidents (always tenant-scoped) ----
 
   // saveNew persists a just-governed incident (a SOCEngine state object) under an institution,

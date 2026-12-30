@@ -68,6 +68,22 @@ test("retention is ENFORCED: incidents past the window are purged, recent kept, 
   assert.ok(log.find((l) => l.action === "purge" && /30-day/.test(l.detail)), "the purge is logged for review");
 });
 
+test("deleteInstitution cascades: incidents + client users + access logs removed, incident count returned", async () => {
+  const a = await store.createInstitution({ name: "A", slug: "a" });
+  await store.createIngested(a.id, canon("x1"), randomUUID(), "soc.contain");
+  await store.createIngested(a.id, canon("x2"), randomUUID(), "soc.contain");
+  await store.createClientUser({ institutionId: a.id, username: "c@a", displayName: "C", passwordHash: "h", passwordSalt: "s" });
+  await store.logAccess({ institutionId: a.id, actorKind: "client", actor: "c@a", action: "listed" });
+
+  const r = await store.deleteInstitution(a.id);
+  assert.equal(r.incidents, 2, "returns the number of incidents removed");
+  assert.equal(await store.getInstitutionBySlug("a"), null, "institution gone");
+  for (const tbl of ["incidents", "client_users", "access_log"]) {
+    const n = (await db.query(`SELECT count(*)::int AS n FROM ${tbl} WHERE institution_id = $1`, [a.id])).rows[0].n;
+    assert.equal(n, 0, `${tbl} cascaded to 0`);
+  }
+});
+
 test("trust floor is a versioned artifact carrying the honesty refusals", () => {
   assert.ok(TRUST_FLOOR.version && TRUST_FLOOR.updated);
   assert.ok(TRUST_FLOOR.guarantees.length && TRUST_FLOOR.humanGates.length && TRUST_FLOOR.dataHandling.length);

@@ -362,6 +362,24 @@ const server = http.createServer(async (req, res) => {
       return sendJSON(res, 200, { accessLog: await store.listAccessLog(inst.id, url.searchParams.get("limit")) });
     }
 
+    // Offboard / purge an institution — permanently delete it and ALL its incidents/clients/logs.
+    // Lead-only + require ?confirm=<slug> so a destructive call can never be made by accident.
+    m = p.match(/^\/api\/institutions\/([^/]+)$/);
+    if (req.method === "DELETE" && m) {
+      if (analyst.role !== "lead") return sendJSON(res, 403, { error: "only a lead can offboard an institution" });
+      const inst = await store.getInstitutionBySlug(m[1]);
+      if (!inst) return sendJSON(res, 404, { error: `unknown institution "${m[1]}"` });
+      if (url.searchParams.get("confirm") !== m[1]) {
+        return sendJSON(res, 400, { error: `destructive and irreversible — re-send with ?confirm=${m[1]} to permanently delete this institution and ALL its incidents, client users, and access logs` });
+      }
+      const result = await store.deleteInstitution(inst.id);
+      // Record the erasure in Raptor's append-only ledger (metadata only — a governed data-erasure event).
+      await gov.ingestEvents("veriark-soc", randomUUID(), [
+        { event_type: "institution_offboarded", event_payload: { actor: analyst.username, slug: m[1], incidents_deleted: result.incidents }, idempotency_key: `offboard:${inst.id}:${result.incidents}:${Date.now()}` },
+      ]).catch(() => {});
+      return sendJSON(res, 200, { deleted: { slug: m[1], name: inst.name, ...result } });
+    }
+
     // tenant-scoped incident routes
     m = p.match(/^\/api\/institutions\/([^/]+)\/incidents$/);
     if (m) {
