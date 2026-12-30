@@ -18,7 +18,7 @@ import { MockSensor } from "./sensor.js";
 import { EvidencePackage } from "./evidence.js";
 import { Db } from "./db.js";
 import { IncidentStore } from "./store.js";
-import { slaState, SLA_MINUTES } from "./sla.js";
+import { slaState, SLA_MINUTES, validSlaWindows } from "./sla.js";
 import { normalize as normalizeAlert } from "./normalize.js";
 import { buildReport, renderReportHTML } from "./report.js";
 import { TRUST_FLOOR } from "./trust-floor.js";
@@ -318,13 +318,14 @@ const server = http.createServer(async (req, res) => {
     // Operational SLA/metrics dashboard — aggregated over all incidents (or one client via ?slug=).
     if (req.method === "GET" && p === "/api/metrics") {
       const slug = url.searchParams.get("slug");
-      let institutionId = null;
+      let institutionId = null, custom = null;
       if (slug && slug !== "__all__") {
         const inst = await store.getInstitutionBySlug(slug);
         if (!inst) return sendJSON(res, 404, { error: `unknown institution "${slug}"` });
-        institutionId = inst.id;
+        institutionId = inst.id; custom = inst.sla_windows || null;
       }
-      return sendJSON(res, 200, { metrics: await store.metrics({ institutionId }), slaWindows: SLA_MINUTES });
+      // Resolved windows = defaults overlaid with this client's contracted overrides (if any).
+      return sendJSON(res, 200, { metrics: await store.metrics({ institutionId }), slaWindows: { ...SLA_MINUTES, ...(custom || {}) }, slaContracted: Boolean(custom) });
     }
 
     if (p === "/api/institutions") {
@@ -371,9 +372,16 @@ const server = http.createServer(async (req, res) => {
             (!Number.isInteger(b.retentionDays) || b.retentionDays < 7 || b.retentionDays > 3650)) {
           return sendJSON(res, 400, { error: "retentionDays must be an integer between 7 and 3650 (days)" });
         }
-        const updated = await store.setEngagement(m[1], { dataResidency: b.dataResidency, accessScope: b.accessScope, retentionDays: b.retentionDays, dpaVersion: b.dpaVersion });
+        // Per-engagement SLA windows (contracted response deadlines). Validated to integer minutes 1–10080.
+        let slaWindows; // undefined → leave unchanged; object → set; null → clear to defaults
+        if (b.slaWindows !== undefined) {
+          const v = validSlaWindows(b.slaWindows);
+          if (v.error) return sendJSON(res, 400, { error: v.error });
+          slaWindows = v.windows;
+        }
+        const updated = await store.setEngagement(m[1], { dataResidency: b.dataResidency, accessScope: b.accessScope, retentionDays: b.retentionDays, dpaVersion: b.dpaVersion, slaWindows });
         if (!updated) return sendJSON(res, 404, { error: "institution not found" });
-        await store.logAccess({ institutionId: inst.id, actorKind: "analyst", actor: analyst.username, action: "engagement_set", detail: b.dpaVersion ? `DPA ${b.dpaVersion}` : "terms updated" }).catch(() => {});
+        await store.logAccess({ institutionId: inst.id, actorKind: "analyst", actor: analyst.username, action: "engagement_set", detail: b.slaWindows !== undefined ? "SLA windows updated" : (b.dpaVersion ? `DPA ${b.dpaVersion}` : "terms updated") }).catch(() => {});
         return sendJSON(res, 200, { engagement: updated });
       }
     }

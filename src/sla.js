@@ -1,16 +1,38 @@
-// The SLA clock. Veriark's managed-SOC commits to a response window by severity; Phase 1 tracks that
-// clock and exposes its state so the incident queue can surface what is at risk of breaching. These
-// windows are build-time defaults — a real engagement's SLA comes from the signed service agreement
-// (Phase 6, "Scope + DPA"); nothing here is a client-facing commitment yet.
+// The SLA clock. Veriark's managed-SOC commits to a response window by severity. These are the DEFAULT
+// windows; a signed engagement can override them per-institution (institutions.sla_windows) — at which
+// point the SLA is a real client commitment, not a build-time default. The resolved window is baked into
+// each incident's sla_due_at AT INGEST, so changing an engagement's windows affects only FUTURE incidents.
 
 export const SLA_MINUTES = Object.freeze({ critical: 15, high: 60, medium: 240, low: 1440 });
+export const SEVERITIES = ["critical", "high", "medium", "low"];
 
-export function slaMinutes(severity) {
-  return SLA_MINUTES[String(severity).toLowerCase()] ?? SLA_MINUTES.medium;
+// windows (optional) = a per-engagement override { critical, high, medium, low } in MINUTES.
+export function slaMinutes(severity, windows = null) {
+  const sev = String(severity).toLowerCase();
+  const w = windows && Number(windows[sev]);
+  if (Number.isFinite(w) && w > 0) return w;
+  return SLA_MINUTES[sev] ?? SLA_MINUTES.medium;
 }
 
-export function slaDueAt(detectedAt, severity) {
-  return new Date(new Date(detectedAt).getTime() + slaMinutes(severity) * 60_000);
+export function slaDueAt(detectedAt, severity, windows = null) {
+  return new Date(new Date(detectedAt).getTime() + slaMinutes(severity, windows) * 60_000);
+}
+
+// Validate a client-supplied SLA-windows object → { windows } (provided severities as integer minutes)
+// or { error }. Bounds: 1 .. 10080 minutes (7 days). Partial overrides allowed; empty → null (use defaults).
+export function validSlaWindows(obj) {
+  if (obj === null || obj === undefined) return { windows: null };
+  if (typeof obj !== "object" || Array.isArray(obj)) return { error: "slaWindows must be an object of severity → minutes" };
+  const out = {};
+  for (const [k, v] of Object.entries(obj)) {
+    const sev = String(k).toLowerCase();
+    if (!SEVERITIES.includes(sev)) return { error: `unknown severity "${k}" (use critical/high/medium/low)` };
+    // Require an actual JSON number — reject booleans/strings/arrays that Number() would silently coerce
+    // (true→1, [5]→5, "5e2"→500). The window is a contractual commitment; it must be stated, not inferred.
+    if (typeof v !== "number" || !Number.isInteger(v) || v < 1 || v > 10080) return { error: `${sev} window must be an integer 1–10080 minutes` };
+    out[sev] = v;
+  }
+  return { windows: Object.keys(out).length ? out : null };
 }
 
 const OPEN = new Set(["ingesting", "held", "approving"]);
@@ -31,6 +53,10 @@ export function slaState(incident, now = new Date()) {
   }
   const msLeft = due.getTime() - now.getTime();
   if (msLeft < 0) return "breached";
-  if (msLeft <= 0.25 * slaMinutes(incident.severity) * 60_000) return "due_soon";
+  // "due soon" = within the last quarter of THIS incident's OWN window (derived from its baked-in
+  // sla_due_at − detected_at), so it respects a per-engagement window without re-deriving from severity.
+  const detectedAt = incident.detected_at ?? incident.detectedAt;
+  const windowMs = detectedAt ? Math.max(1, due.getTime() - new Date(detectedAt).getTime()) : slaMinutes(incident.severity) * 60_000;
+  if (msLeft <= 0.25 * windowMs) return "due_soon";
   return "open";
 }

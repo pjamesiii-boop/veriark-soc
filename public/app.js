@@ -352,9 +352,31 @@ async function renderMetrics() {
   const c = (body.metrics && body.metrics.counts) || {};
   const mt = (body.metrics && body.metrics.mttr) || {};
   const win = body.slaWindows || {};
+  const contracted = Boolean(body.slaContracted);
+  const single = currentSlug !== "__all__";
+  const isLead = (me && me.role === "lead");
   const scope = currentSlug === "__all__" ? "All clients" : ((institutions.find((i) => i.slug === currentSlug) || {}).name || currentSlug);
   const concluded = (c.sla_met || 0) + (c.sla_breached || 0);
   const pct = concluded ? Math.round((c.sla_met / concluded) * 100) : null;
+  const slaLabel = single
+    ? (contracted ? "Contracted SLA for this client" : "SLA windows (default — not yet contracted for this client)")
+    : "Default SLA windows (contracted per client under each engagement)";
+  const slaTail = contracted
+    ? "These are the response deadlines agreed with this client."
+    : "Defaults apply until a window is contracted for the engagement.";
+  const editor = (single && isLead) ? `
+    <form id="slaForm" class="slaform">
+      <div class="slaformhead">${contracted ? "Edit" : "Set"} contracted SLA — minutes to respond, by severity</div>
+      <div class="slainputs">
+        ${["critical", "high", "medium", "low"].map((s) => `<label class="slai">${s}<input type="number" min="1" max="10080" step="1" id="sla-${s}" value="${esc(win[s] ?? "")}"></label>`).join("")}
+      </div>
+      <div class="slaactions">
+        <button class="btn primary" type="submit">Save contracted SLA</button>
+        ${contracted ? `<button class="btn" type="button" id="slaReset">Reset to defaults</button>` : ``}
+        <span class="slamsg" id="slaMsg"></span>
+      </div>
+      <div class="slahint">Applies to incidents ingested after saving — open incidents keep the deadline they were created under. Only a lead (Head of Delivery) can change contracted terms.</div>
+    </form>` : ``;
   el.innerHTML = `<div class="metrics">
     <div class="mhead">Operational metrics — ${esc(scope)}</div>
     <div class="mgrid">
@@ -382,8 +404,35 @@ async function renderMetrics() {
         </div>
       </div>
     </div>
-    <div class="mnote">SLA windows by severity (build-time defaults, not a client commitment): critical ${esc(win.critical ?? 15)}m · high ${esc(win.high ?? 60)}m · medium ${esc(win.medium ?? 240)}m · low ${esc(win.low ?? 1440)}m. Time-to-contain is measured from alert detection, not breach start — we don't report a fabricated "mean time to detect."</div>
+    <div class="mnote"><b>${esc(slaLabel)}:</b> critical ${esc(win.critical ?? 15)}m · high ${esc(win.high ?? 60)}m · medium ${esc(win.medium ?? 240)}m · low ${esc(win.low ?? 1440)}m. ${esc(slaTail)} Time to respond is measured from alert detection, not breach start — we don't report a fabricated "mean time to detect."</div>
+    ${editor}
   </div>`;
+
+  const form = $("#slaForm");
+  if (form) {
+    const msg = $("#slaMsg");
+    const save = async (slaWindows) => {
+      msg.textContent = "Saving…"; msg.className = "slamsg";
+      const r = await api("POST", `/api/institutions/${encodeURIComponent(currentSlug)}/engagement`, { slaWindows });
+      if (r.status >= 400) { msg.textContent = (r.body && r.body.error) || `error ${r.status}`; msg.className = "slamsg bad"; return; }
+      await renderMetrics(); // reflect the new contracted windows
+    };
+    form.onsubmit = async (e) => {
+      e.preventDefault();
+      const w = {};
+      for (const s of ["critical", "high", "medium", "low"]) {
+        const raw = $(`#sla-${s}`).value.trim();
+        if (raw === "") continue; // blank → leave that severity on default
+        const n = Number(raw);
+        if (!Number.isInteger(n) || n < 1 || n > 10080) { msg.textContent = `${s}: enter an integer 1–10080 minutes`; msg.className = "slamsg bad"; return; }
+        w[s] = n;
+      }
+      if (!Object.keys(w).length) { msg.textContent = "enter at least one window (or Reset to defaults)"; msg.className = "slamsg bad"; return; }
+      await save(w);
+    };
+    const reset = $("#slaReset");
+    if (reset) reset.onclick = () => save(null); // null clears overrides → back to build-time defaults
+  }
 }
 
 boot();

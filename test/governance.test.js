@@ -8,6 +8,7 @@ import { randomUUID } from "node:crypto";
 import { Db } from "../src/db.js";
 import { IncidentStore } from "../src/store.js";
 import { normalize } from "../src/normalize.js";
+import { validSlaWindows } from "../src/sla.js";
 import { TRUST_FLOOR } from "../src/trust-floor.js";
 
 const CONN = process.env.VERIARK_SOC_TEST_DB5 || "postgres:///veriark_soc_test5";
@@ -143,6 +144,40 @@ test("metrics: caseload + SLA outcome (met vs breached by containment time) + br
   assert.equal(m.counts.sla_breached, 3, "contained-late + open-past-due + failed all count as breached (honest denominator)");
   assert.equal(m.counts.open_breaching, 1, "r3 held past SLA");
   assert.ok(m.mttr.n === 2 && Number(m.mttr.mean_s) > 0, "time-to-respond computed over resolved");
+});
+
+test("per-engagement SLA windows: contracted window baked into sla_due_at at ingest; null clears to defaults", async () => {
+  const a = await store.createInstitution({ name: "SlaCo", slug: "slaco" });
+  // Contract a tight critical window: 5 minutes (build-time default is 15).
+  const e = await store.setEngagement("slaco", { slaWindows: { critical: 5 } });
+  assert.equal(e.sla_windows.critical, 5, "contracted window persisted");
+  assert.equal((await store.getEngagement(a.id)).sla_windows.critical, 5, "readable via getEngagement");
+
+  const crit = normalize("generic", { id: "s1", description: "x", host: "H", severity: "critical" });
+  const r = (await store.createIngested(a.id, crit, randomUUID(), "soc.contain")).row;
+  const dueMin = (new Date(r.sla_due_at).getTime() - new Date(r.detected_at).getTime()) / 60000;
+  assert.ok(Math.abs(dueMin - 5) < 0.02, `sla_due_at uses the 5-min contracted window (got ${dueMin})`);
+
+  // Clear back to defaults; a NEW critical incident uses the 15-min default (open incidents keep their window).
+  const e2 = await store.setEngagement("slaco", { slaWindows: null });
+  assert.equal(e2.sla_windows, null, "windows cleared to defaults");
+  const crit2 = normalize("generic", { id: "s2", description: "y", host: "H", severity: "critical" });
+  const r2 = (await store.createIngested(a.id, crit2, randomUUID(), "soc.contain")).row;
+  const dueMin2 = (new Date(r2.sla_due_at).getTime() - new Date(r2.detected_at).getTime()) / 60000;
+  assert.ok(Math.abs(dueMin2 - 15) < 0.02, `after clear, default 15-min window applies (got ${dueMin2})`);
+
+  // Unspecified slaWindows must NOT disturb existing windows (COALESCE-equivalent via the $6 flag).
+  await store.setEngagement("slaco", { slaWindows: { high: 30 } });
+  const kept = await store.setEngagement("slaco", { dpaVersion: "2026.9" }); // no slaWindows key
+  assert.equal(kept.sla_windows.high, 30, "omitting slaWindows preserves the contracted windows");
+
+  // Validator rejects out-of-range + unknown severity + type-coercion tricks (a window must be a stated number).
+  assert.ok(validSlaWindows({ high: 0 }).error, "rejects below-range minutes");
+  assert.ok(validSlaWindows({ bogus: 10 }).error, "rejects unknown severity");
+  assert.ok(validSlaWindows({ critical: true }).error, "rejects boolean (no true→1 coercion)");
+  assert.ok(validSlaWindows({ high: [5] }).error, "rejects array (no [5]→5 coercion)");
+  assert.ok(validSlaWindows({ low: "500" }).error, "rejects numeric string (no \"500\"→500 coercion)");
+  assert.ok(validSlaWindows({ medium: 5.5 }).error, "rejects non-integer minutes");
 });
 
 test("trust floor is a versioned artifact carrying the honesty refusals", () => {

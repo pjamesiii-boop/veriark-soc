@@ -260,7 +260,6 @@ export class IncidentStore {
   // Idempotent: a repeated (institution, dedup_key) returns the existing incident with created=false,
   // so webhook retries never create duplicates. Returns { row, created }.
   async createIngested(institutionId, canonical, execId, operation) {
-    const due = slaDueAt(canonical.detectedAt, canonical.severity);
     return this.db.withTx(async (c) => {
       // Serialize creates for THIS institution (per-tenant advisory lock, auto-released at tx end) so
       // the dedup check + seq bump + insert are race-free — a concurrent duplicate never consumes a
@@ -272,10 +271,13 @@ export class IncidentStore {
       if (existing) return { row: existing, created: false };
 
       const seqRow = (await c.query(
-        `UPDATE institutions SET incident_seq = incident_seq + 1 WHERE id = $1 RETURNING incident_seq`,
+        `UPDATE institutions SET incident_seq = incident_seq + 1 WHERE id = $1 RETURNING incident_seq, sla_windows`,
         [institutionId])).rows[0];
       if (!seqRow) throw new Error(`unknown institution ${institutionId}`);
       const ref = `INC-${new Date(canonical.detectedAt).getUTCFullYear()}-${String(seqRow.incident_seq).padStart(4, "0")}`;
+      // Per-engagement SLA: resolve the response window from this institution's configured sla_windows
+      // (fallback to defaults) and bake it into sla_due_at at ingest.
+      const due = slaDueAt(canonical.detectedAt, canonical.severity, seqRow.sla_windows);
 
       // ON CONFLICT guards the rare concurrent-duplicate race against the unique dedup index.
       const ins = await c.query(
@@ -416,23 +418,26 @@ export class IncidentStore {
 
   // ---- Phase 6: engagement / DPA terms, access logging, retention ----
 
-  async setEngagement(slug, { dataResidency, accessScope, retentionDays, dpaVersion }) {
+  async setEngagement(slug, { dataResidency, accessScope, retentionDays, dpaVersion, slaWindows } = {}) {
+    const setSla = slaWindows !== undefined;                    // explicitly provided (an object to set, or null to clear→defaults)
+    const slaJson = setSla && slaWindows ? JSON.stringify(slaWindows) : null;
     const r = await this.db.query(
       `UPDATE institutions SET
          data_residency = COALESCE($2, data_residency),
          access_scope   = COALESCE($3, access_scope),
          retention_days = COALESCE($4, retention_days),
          dpa_version    = COALESCE($5, dpa_version),
-         dpa_accepted_at = CASE WHEN $5 IS NOT NULL AND $5 IS DISTINCT FROM dpa_version THEN now() ELSE dpa_accepted_at END
+         dpa_accepted_at = CASE WHEN $5 IS NOT NULL AND $5 IS DISTINCT FROM dpa_version THEN now() ELSE dpa_accepted_at END,
+         sla_windows    = CASE WHEN $6 THEN $7::jsonb ELSE sla_windows END
        WHERE slug = $1
-       RETURNING id, name, slug, data_residency, access_scope, retention_days, dpa_version, dpa_accepted_at`,
-      [slug, dataResidency ?? null, accessScope ?? null, retentionDays ?? null, dpaVersion ?? null]);
+       RETURNING id, name, slug, data_residency, access_scope, retention_days, dpa_version, dpa_accepted_at, sla_windows`,
+      [slug, dataResidency ?? null, accessScope ?? null, retentionDays ?? null, dpaVersion ?? null, setSla, slaJson]);
     return r.rows[0] ?? null;
   }
 
   async getEngagement(institutionId) {
     return (await this.db.query(
-      `SELECT name, slug, data_residency, access_scope, retention_days, dpa_version, dpa_accepted_at
+      `SELECT name, slug, data_residency, access_scope, retention_days, dpa_version, dpa_accepted_at, sla_windows
          FROM institutions WHERE id = $1`, [institutionId])).rows[0] ?? null;
   }
 
