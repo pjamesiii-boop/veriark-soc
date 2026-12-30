@@ -10,7 +10,7 @@
 import http from "node:http";
 import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
-import { dirname, join, extname, normalize } from "node:path";
+import { dirname, join, extname, normalize, sep } from "node:path";
 import { randomUUID } from "node:crypto";
 import { RaptorClient } from "./raptor.js";
 import { SOCEngine } from "./soc.js";
@@ -120,7 +120,7 @@ const MIME = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css
 async function serveStatic(res, urlPath) {
   const rel = urlPath === "/" ? "/index.html" : urlPath === "/portal" ? "/portal.html" : urlPath === "/trust" ? "/trust.html" : urlPath;
   const file = normalize(join(PUB, rel));
-  if (!file.startsWith(PUB)) return sendJSON(res, 403, { error: "forbidden" });
+  if (file !== PUB && !file.startsWith(PUB + sep)) return sendJSON(res, 403, { error: "forbidden" }); // trailing-sep guard: a sibling dir can't satisfy the prefix
   try {
     const buf = await readFile(file);
     res.writeHead(200, { "content-type": MIME[extname(file)] || "application/octet-stream" });
