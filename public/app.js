@@ -32,7 +32,7 @@ async function boot() {
   const cfg = (await api("GET", "/api/config")).body;
   const live = $("#live");
   live.hidden = false;
-  $("#liveTxt").textContent = cfg.live ? "LIVE · governing via Raptor" : "DEMO · stub governor (no key)";
+  $("#liveTxt").textContent = cfg.live ? "LIVE · governed enforcement" : "DEMO · simulated decisions (not connected to live governance)";
   if (!cfg.live) live.style.filter = "grayscale(.5)";
 
   const d = (await api("GET", "/api/institutions")).body;
@@ -78,8 +78,8 @@ function showEmpty() {
   if (!incidents.length) {
     d.innerHTML = `<div class="empty"><div>
       <div class="eh">No incidents for ${esc(name)} yet</div>
-      <div class="es">This client's queue is clear. Simulate an incoming alert to watch it flow through
-        governance — authorize, human-gate the consequential action, and emit an anchored evidence package.</div>
+      <div class="es">This client's queue is clear. Simulate an incoming alert to watch the process: the risk
+        is assessed, the containment is held for your approval, and a sealed evidence record is produced.</div>
       <button class="btn primary" id="simulate2">⚡ Simulate incoming alert</button></div></div>`;
     const s2 = $("#simulate2"); if (s2) s2.onclick = simulate;
   } else {
@@ -97,6 +97,14 @@ const STATUS = {
 };
 function sourceLabel(s) { return ({ crowdstrike: "CrowdStrike Falcon", generic: "Direct / webhook" })[s] || s || "—"; }
 function badge(st) { const [c, t] = STATUS[st] || ["b-rejected", String(st).toUpperCase()]; return `<span class="badge ${c}">${t}</span>`; }
+
+// --- plain-language translation: never show internal tokens/codes on the glass (USER-GRADE Pillar 4) ---
+const OP_LABEL = { process_stop: "Stop the malicious process", "soc.contain": "Contain the endpoint (isolate the host)" };
+const opLabel = (op) => OP_LABEL[op] || "Contain the endpoint";
+const EVENT_LABEL = { alert_received: "Alert received", governance_decision: "Risk assessed, decision recorded", action_held: "Held for human approval", action_approved: "Approved by analyst", action_executed: "Containment carried out", evidence_emitted: "Evidence record sealed", qa_signoff: "Quality sign-off by a lead" };
+const eventLabel = (e) => EVENT_LABEL[e] || String(e).replace(/_/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
+const reasonLabel = (r) => !r ? "" : /stub/i.test(r) ? "demo mode — no live governance connected" : ({ policy_rule_matched: "matched an approved response policy", policy_default_deny: "no policy permits this — blocked by default", no_active_policy: "no active policy — blocked by default" })[r] || r;
+const toolLabel = (v) => v === "mock-sensor" ? "simulated — no live security tool connected" : (v || "—");
 
 function minsTo(iso) { return Math.round((new Date(iso).getTime() - Date.now()) / 60000); }
 function slaChip(sla) {
@@ -130,28 +138,28 @@ function renderQueue() {
 
 function govCard(i) {
   const allowed = i.decision && i.decision.allowed;
-  return `<div class="card"><h3>Governance — decided by Raptor</h3>
-    <div class="kv"><span class="l">Proposed response</span><span class="v">Contain the endpoint <span class="mono">(${esc(i.operation)})</span></span></div>
-    <div class="kv"><span class="l">Policy verdict</span><span class="v"><span class="verdict ${allowed ? "v-allow" : "v-deny"}">${allowed ? "ALLOWED" : "DENIED"}</span> ${esc(i.decision ? i.decision.reason : "")}</span></div>
-    <div class="kv"><span class="l">Raptor correlation id</span><span class="v mono">${esc(i.decision ? i.decision.correlationId : "")}</span></div>
-    <div class="note">The verdict came from Raptor's live policy engine — the same path as real enforcement.</div></div>`;
+  const reason = reasonLabel(i.decision ? i.decision.reason : "");
+  return `<div class="card"><h3>Decision &amp; gate</h3>
+    <div class="kv"><span class="l">Recommended response</span><span class="v">${esc(opLabel(i.operation))}</span></div>
+    <div class="kv"><span class="l">Decision</span><span class="v"><span class="verdict ${allowed ? "v-allow" : "v-deny"}">${allowed ? "PERMITTED" : "BLOCKED"}</span>${reason ? " " + esc(reason) : ""}</span></div>
+    <div class="note">Assessed by the governance engine on the same path as live enforcement — not a preview. Nothing runs until a human approves.</div></div>`;
 }
 
 function evidenceCard(i) {
-  const e = i.evidence; const c = e.content;
+  const e = i.evidence; const c = e.content; const anchored = e.anchored;
+  // Honest per-step label: "in the ledger ✓" ONLY when the package actually anchored; else "recorded locally".
   const chain = (c.chainOfCustody.events || []).map((ev, n) =>
-    `<li><span class="n">${n + 1}</span><span>${esc(ev)}</span><span class="ok">anchored ✓</span></li>`).join("");
-  return `<div class="card flash"><h3>Evidence package — the deliverable</h3>
-    <div class="kv"><span class="l">Response performed</span><span class="v">${esc(i.action.vendor)} → ${esc(i.action.action)} on ${esc(i.action.target)}</span></div>
+    `<li><span class="n">${n + 1}</span><span>${esc(eventLabel(ev))}</span><span class="${anchored ? "ok" : "pend"}">${anchored ? "in the ledger ✓" : "recorded locally"}</span></li>`).join("");
+  return `<div class="card flash"><h3>Evidence record</h3>
+    <div class="kv"><span class="l">Response carried out</span><span class="v">Contained ${esc(i.action.target)} · <span class="muted">${esc(toolLabel(i.action.vendor))}</span></span></div>
     <div class="kv"><span class="l">Approved by</span><span class="v">${esc(c.approval.approver)}</span></div>
     <div style="margin-top:14px;color:var(--muted);font-size:12px;letter-spacing:.08em;text-transform:uppercase">Chain of custody</div>
     <ul class="chain">${chain}</ul>
-    <div class="kv" style="margin-top:12px"><span class="l">Integrity (SHA-256)</span><span class="v mono">${esc(e.hash.slice(0, 32))}…</span></div>
-    <div class="kv"><span class="l">Recompute</span><span class="v">${e.verified ? "VALID ✓" : "INVALID ✗"}</span></div>
-    <div class="kv"><span class="l">Raptor execution id</span><span class="v mono">${esc(i.execId)}</span></div>
-    <div style="margin-top:14px">${e.anchored
-      ? `<span class="anchored">● ANCHORED to Raptor's append-only ledger</span>`
-      : `<span class="badge b-denied">NOT ANCHORED — ${esc(e.anchorNote || "")}</span>`}</div>
+    <div class="kv" style="margin-top:12px"><span class="l">Tamper-check (SHA-256)</span><span class="v mono">${esc(e.hash.slice(0, 32))}…</span></div>
+    <div class="kv"><span class="l">Re-check</span><span class="v">${e.verified ? "Valid ✓" : "Invalid ✗"}</span></div>
+    <div style="margin-top:14px">${anchored
+      ? `<span class="anchored">● Sealed in the append-only ledger</span>`
+      : `<span class="badge b-denied">Not sealed to the ledger — ${esc(e.anchorNote || "")}</span>`}</div>
     <div style="margin-top:14px"><a class="btn ghost" style="text-decoration:none;display:inline-block" href="/api/institutions/${esc(currentSlug)}/incidents/${esc(i.id)}/report.html" target="_blank" rel="noopener">📄 Open evidence report ↗</a></div></div>`;
 }
 
@@ -159,14 +167,14 @@ function evidenceCard(i) {
 // eligible lead, or an honest waiting/why-not state. Separation of duties is enforced server-side.
 function qaCard(i) {
   if (i.qa) {
-    return `<div class="qa"><h3>QA sign-off — the evidence floor</h3>
+    return `<div class="qa"><h3>Quality sign-off</h3>
       <div class="qa-signed">✓ QA-signed by ${esc(i.qa.reviewerName || i.qa.reviewer)} · ${esc(new Date(i.qa.at).toLocaleString())}</div>
-      <div class="note" style="margin-top:10px">A lead reviewed this work product against the evidence floor. The sign-off is anchored in Raptor as an append-only attestation — it references the evidence hash and never alters the package.</div></div>`;
+      <div class="note" style="margin-top:10px">A lead reviewed this work product and signed off. The sign-off is recorded in the append-only ledger as an attestation — it references the evidence hash and never alters the package.</div></div>`;
   }
   const eligible = me.role === "lead" && i.approverId && me.id !== i.approverId;
   if (eligible) {
-    return `<div class="qa"><h3>QA sign-off — the evidence floor</h3>
-      <div class="note" style="margin-bottom:12px">This work product is contained and anchored but <b>not yet QA-signed</b>. As Head of Delivery, review it against the evidence floor and sign off — it becomes a defensible deliverable for the client's board or auditor.</div>
+    return `<div class="qa"><h3>Quality sign-off</h3>
+      <div class="note" style="margin-bottom:12px">This work product is contained and sealed but <b>not yet signed off</b>. As Head of Delivery, review it and sign off — it becomes a defensible deliverable for the client's board or auditor.</div>
       <button class="btn primary" id="qaBtn">✔ QA sign-off</button></div>`;
   }
   const why = me.role !== "lead" ? "Awaiting QA sign-off by a lead (Head of Delivery)."
@@ -186,18 +194,18 @@ function renderDetail(i) {
       : `<div class="gatenote">Approving a <b>${esc(i.incident.severity)}</b> containment requires a <b>${esc(minRoleFor(i.incident.severity))}</b> — your role is <b>${esc(me.role)}</b>. The incident stays held for a higher-level analyst. You can still decline.</div>
          <div class="actions"><button class="btn danger" id="reject">Decline — take no action</button></div>`;
     action = `<div class="hold"><div class="big"><span class="pulse" aria-hidden="true"></span> Awaiting human authorization</div>
-      <div class="note" style="margin-top:8px">This containment is consequential. Raptor allowed it, but <b>nothing has run</b> — a SOC analyst must approve. In live mode the approval is recorded in Raptor <b>before</b> the action executes.</div>
+      <div class="note" style="margin-top:8px">This containment is consequential. It was assessed as permitted, but <b>nothing has run</b> — an analyst must approve first. The approval is recorded in the ledger <b>before</b> the action executes.</div>
       ${controls}</div>`;
   } else if (i.status === "approving") {
-    action = `<div class="card"><h3>In progress</h3><div>Approval recorded — containment is executing and the evidence package is being anchored.</div></div>`;
+    action = `<div class="card"><h3>In progress</h3><div>Approval recorded — containment is running and the evidence record is being sealed.</div></div>`;
   } else if (i.status === "resolved") {
     action = evidenceCard(i) + qaCard(i);
   } else if (i.status === "denied") {
-    action = `<div class="card"><h3>Blocked by governance</h3><div>Raptor <b>denied</b> this action — the asset was not touched. The incident is recorded.</div></div>`;
+    action = `<div class="card"><h3>Blocked by governance</h3><div>Governance <b>blocked</b> this action — the asset was not touched. The incident is recorded.</div></div>`;
   } else if (i.status === "rejected") {
     action = `<div class="card"><h3>Declined by analyst</h3><div>The analyst declined the containment. No action taken; the decision is recorded.</div></div>`;
   } else if (i.status === "failed") {
-    action = `<div class="card"><h3>Action failed / not anchored</h3><div class="mono">${esc(i.evidence ? i.evidence.anchorNote : "")}</div></div>`;
+    action = `<div class="card"><h3>Action failed — not sealed</h3><div class="mono">${esc(i.evidence ? i.evidence.anchorNote : "")}</div></div>`;
   }
 
   d.innerHTML = `
@@ -213,7 +221,7 @@ function renderDetail(i) {
 
   const ap = $("#approve");
   if (ap) ap.onclick = async () => {
-    ap.disabled = true; ap.textContent = "Anchoring approval in Raptor…";
+    ap.disabled = true; ap.textContent = "Recording approval…";
     const r = await api("POST", `/api/institutions/${currentSlug}/incidents/${i.id}/approve`);
     await refresh();
     if (r.body.error) showError(`Could not complete: ${r.body.error}`);

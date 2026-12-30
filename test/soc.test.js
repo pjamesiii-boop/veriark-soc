@@ -88,7 +88,7 @@ test("hard gate: if approval cannot be anchored, the action is refused", async (
   const eng = new SOCEngine({ gov: new StubGov({ ingestFails: true }), sensor });
   const st = await eng.handle(incident());
   assert.equal(st.status, Status.HELD);
-  await assert.rejects(() => eng.approve(st, "analyst"), /could not be anchored/);
+  await assert.rejects(() => eng.approve(st, "analyst"), /could not be sealed/);
   assert.equal(sensor.calls.length, 0, "no containment when the approval cannot be recorded");
   assert.equal(st.status, Status.HELD, "incident stays held on anchor failure");
 });

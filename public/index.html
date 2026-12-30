@@ -89,6 +89,8 @@
   .chain li:last-child{border-bottom:0}
   .chain .n{width:24px;height:24px;border-radius:50%;background:var(--navy);display:grid;place-items:center;font-size:11px;font-weight:700}
   .chain .ok{color:var(--greenink);font-size:12px;font-weight:700}
+  .chain .pend{color:var(--faint);font-size:12px;font-weight:700}
+  .muted{color:var(--muted)}
   .anchored{display:inline-flex;align-items:center;gap:8px;background:rgba(46,224,138,.12);color:var(--greenink);
     border:1px solid rgba(46,224,138,.3);padding:6px 12px;border-radius:999px;font-weight:700;font-size:13px}
   .note{color:var(--faint);font-size:12px;margin-top:10px}
@@ -142,8 +144,8 @@
       <div class="empty" id="empty">
         <div>
           <div class="eh">Governed incident response</div>
-          <div class="es">This is a client's live SOC queue. When an alert arrives, Raptor governs the proposed
-            response, a human approves anything consequential, and you get an evidence package the client's
+          <div class="es">This is a client's live SOC queue. When an alert arrives, the governance engine assesses the
+            proposed response, a human approves anything consequential, and you get a sealed evidence record the client's
             board or auditor can verify. Pick a client above — then simulate an alert to watch the flow.</div>
           <button class="btn primary" id="simulate2">⚡ Simulate incoming alert</button>
         </div>

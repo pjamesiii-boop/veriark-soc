@@ -32,7 +32,7 @@ export class SOCEngine {
   // operation overrides the governed operation string sent to Raptor (default "soc.contain").
   // Used only to demonstrate the flow against a tenant whose policy permits a different op.
   constructor({ gov, sensor, product = "veriark-soc", ledgerEnabled = true, operation = null }) {
-    if (!gov) throw new Error("SOCEngine: a governor (Raptor client) is required");
+    if (!gov) throw new Error("SOCEngine: a governor (governance client) is required");
     this.gov = gov;
     this.sensor = sensor;
     this.product = product;
@@ -106,7 +106,7 @@ export class SOCEngine {
         ]);
       } catch (err) {
         state.status = Status.HELD; // anchor failed → release the claim so it can be retried
-        throw new Error(`refusing to act: approval could not be anchored to Raptor ledger: ${err.message}`);
+        throw new Error(`refusing to act: approval could not be sealed to the ledger: ${err.message}`);
       }
     }
     state.approval = { approver, at: new Date().toISOString() };
@@ -131,7 +131,7 @@ export class SOCEngine {
     // not-anchored and the error is raised.
     if (!this.ledgerEnabled) {
       state.evidence.anchored = false;
-      state.evidence.anchorNote = "no Raptor ledger configured — integrity is local-only";
+      state.evidence.anchorNote = "no live ledger connected — integrity is local-only";
       return state;
     }
     try {
