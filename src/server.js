@@ -307,7 +307,11 @@ const server = http.createServer(async (req, res) => {
     // Unified cross-client triage queue — every client's incidents in one prioritized view (the SOC queue).
     if (req.method === "GET" && p === "/api/incidents") {
       const rows = await store.listAll({ limit: url.searchParams.get("limit") });
-      return sendJSON(res, 200, { incidents: rows.map((row) => ({ ...rowToView(row), institution: { name: row.institution_name, slug: row.institution_slug } })) });
+      const total = await store.countIncidents();
+      return sendJSON(res, 200, {
+        incidents: rows.map((row) => ({ ...rowToView(row), institution: { name: row.institution_name, slug: row.institution_slug } })),
+        total, truncated: total > rows.length, // never let a capped queue read as "all clear"
+      });
     }
 
     if (p === "/api/institutions") {

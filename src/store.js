@@ -120,6 +120,12 @@ export class IncidentStore {
     return (await this.db.query(sql, [n])).rows;
   }
 
+  // Total incidents visible to the operator (for the triage view's truncation signal — so a capped
+  // queue is never mistaken for "all clear"). Runs under the same RLS scope as listAll.
+  async countIncidents() {
+    return (await this.db.query("SELECT count(*)::int AS n FROM incidents")).rows[0].n;
+  }
+
   // claim atomically moves a held incident to 'approving' — the at-most-once gate. Exactly one of N
   // concurrent callers gets the row back; the losers get null (already in progress / closed / wrong
   // tenant). Mirrors Raptor SOAR's conditional-UPDATE claim.

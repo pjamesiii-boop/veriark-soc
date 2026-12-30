@@ -4,8 +4,7 @@ const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "
 let me = null; // current analyst { id, username, displayName, role }
 let institutions = [];
 let currentSlug = "__all__"; // "__all__" = unified cross-client triage view (default)
-let incidents = [];      // the currently-filtered queue
-let allIncidents = [];   // every client's incidents (fetched once, filtered client-side)
+let incidents = [];      // the queue for the current scope (all clients, or one)
 let selected = null;
 
 async function api(method, path, body) {
@@ -41,7 +40,7 @@ async function boot() {
   const sel = $("#inst");
   sel.innerHTML = `<option value="__all__">All clients</option>` + institutions.map((i) => `<option value="${esc(i.slug)}">${esc(i.name)}</option>`).join("");
   sel.value = "__all__"; currentSlug = "__all__";
-  sel.onchange = () => { currentSlug = sel.value; selected = null; applyFilter(); };
+  sel.onchange = () => { currentSlug = sel.value; selected = null; refresh(); };
 
   $("#simulate").onclick = simulate;
   await refresh();
@@ -62,18 +61,24 @@ function showLogin() {
   $("#u").focus();
 }
 
+// Load the queue for the current scope. "All clients" → cross-client (capped, with a truncation signal so
+// a full buffer is never mistaken for "all clear"); a specific client → that client's FULL list fetched
+// server-side, so it can never be starved below the cross-client cap by other tenants' volume.
 async function refresh() {
-  const d = (await api("GET", "/api/incidents")).body;
-  allIncidents = d.incidents || [];
-  applyFilter();
-}
-
-// Filter the already-fetched cross-client list by the dropdown (All clients / one client) and render.
-function applyFilter() {
-  incidents = currentSlug === "__all__" ? allIncidents : allIncidents.filter((i) => i.institution && i.institution.slug === currentSlug);
+  let truncated = false, total = 0;
+  if (currentSlug === "__all__") {
+    const d = (await api("GET", "/api/incidents")).body;
+    incidents = d.incidents || [];
+    total = d.total ?? incidents.length; truncated = Boolean(d.truncated);
+  } else {
+    const inst = institutions.find((i) => i.slug === currentSlug) || { name: currentSlug, slug: currentSlug };
+    const d = (await api("GET", `/api/institutions/${currentSlug}/incidents`)).body;
+    incidents = (d.incidents || []).map((i) => ({ ...i, institution: { name: inst.name, slug: inst.slug } }));
+  }
   const scope = currentSlug === "__all__" ? "All clients" : ((institutions.find((i) => i.slug === currentSlug) || {}).name || currentSlug);
   const held = incidents.filter((i) => i.status === "held").length;
-  $("#queueHead").textContent = `Triage queue — ${scope}${held ? ` · ${held} awaiting approval` : ""}`;
+  const trunc = truncated ? ` · showing ${incidents.length} of ${total} — pick a client to see all of theirs` : "";
+  $("#queueHead").textContent = `Triage queue — ${scope}${held ? ` · ${held} awaiting approval` : ""}${trunc}`;
   renderQueue();
   if (selected) { const s = incidents.find((i) => i.id === selected); if (s) renderDetail(s); else showEmpty(); }
   else showEmpty();
@@ -195,6 +200,7 @@ function qaCard(i) {
 
 function renderDetail(i) {
   if (!i) return showEmpty();
+  i.institution = i.institution || { slug: currentSlug, name: "" }; // defensive: all actions/links deref i.institution.slug
   const d = $("#detail");
   let action = "";
   if (i.status === "held") {
