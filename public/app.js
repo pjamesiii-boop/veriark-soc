@@ -365,7 +365,7 @@ async function renderMetrics() {
         ${c.open_breaching ? `<div class="mflag">⚠ ${c.open_breaching} open incident${c.open_breaching === 1 ? "" : "s"} past SLA right now</div>` : ``}
       </div>
       <div class="mcard">
-        <div class="mlabel">Time to contain <span class="mhint">detection → human-approved containment</span></div>
+        <div class="mlabel">Time to respond <span class="mhint">alert detected → analyst-approved containment</span></div>
         <div class="mbig">${fmtDur(mt.median_s)}</div>
         <div class="msub">median · mean ${fmtDur(mt.mean_s)} · over ${mt.n || 0} contained</div>
       </div>

@@ -124,22 +124,25 @@ test("case management: assignment (reassignable) + append-only notes, tenant-sco
 test("metrics: caseload + SLA outcome (met vs breached by containment time) + breaching-now", async () => {
   const a = await store.createInstitution({ name: "Metrico", slug: "metrico" });
   const mk = async (id) => (await store.createIngested(a.id, canon(id), randomUUID(), "soc.contain")).row;
-  const r1 = await mk("m1"), r2 = await mk("m2"), r3 = await mk("m3");
+  const r1 = await mk("m1"), r2 = await mk("m2"), r3 = await mk("m3"), r4 = await mk("m4");
   // r1: resolved, contained BEFORE its SLA deadline → MET
   await db.query("UPDATE incidents SET status='resolved', detected_at=now()-interval '20 min', sla_due_at=now()+interval '40 min', approval=jsonb_build_object('approver','a','at',(now()-interval '15 min')::text) WHERE id=$1", [r1.id]);
-  // r2: resolved, contained AFTER its SLA deadline → BREACHED
+  // r2: resolved, contained AFTER its SLA deadline → BREACHED (contained late)
   await db.query("UPDATE incidents SET status='resolved', detected_at=now()-interval '120 min', sla_due_at=now()-interval '60 min', approval=jsonb_build_object('approver','a','at',(now()-interval '10 min')::text) WHERE id=$1", [r2.id]);
-  // r3: still held, already past its SLA → breaching now
+  // r3: still held, already past its SLA → breaching now (presumptive breach)
   await db.query("UPDATE incidents SET status='held', sla_due_at=now()-interval '5 min' WHERE id=$1", [r3.id]);
+  // r4: containment FAILED → breach (did not contain in time); must NOT vanish from the SLA number
+  await db.query("UPDATE incidents SET status='failed', sla_due_at=now()-interval '30 min' WHERE id=$1", [r4.id]);
 
   const m = await store.metrics({ institutionId: a.id });
-  assert.equal(m.counts.total, 3);
+  assert.equal(m.counts.total, 4);
   assert.equal(m.counts.contained, 2, "two resolved");
   assert.equal(m.counts.awaiting, 1, "one held");
+  assert.equal(m.counts.failed, 1, "one failed");
   assert.equal(m.counts.sla_met, 1, "r1 contained within SLA");
-  assert.equal(m.counts.sla_breached, 1, "r2 contained past SLA");
+  assert.equal(m.counts.sla_breached, 3, "contained-late + open-past-due + failed all count as breached (honest denominator)");
   assert.equal(m.counts.open_breaching, 1, "r3 held past SLA");
-  assert.ok(m.mttr.n === 2 && Number(m.mttr.mean_s) > 0, "time-to-contain computed over resolved");
+  assert.ok(m.mttr.n === 2 && Number(m.mttr.mean_s) > 0, "time-to-respond computed over resolved");
 });
 
 test("trust floor is a versioned artifact carrying the honesty refusals", () => {

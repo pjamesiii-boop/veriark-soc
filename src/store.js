@@ -162,7 +162,14 @@ export class IncidentStore {
         count(*) FILTER (WHERE status='denied')::int    AS blocked,
         count(*) FILTER (WHERE status='failed')::int    AS failed,
         count(*) FILTER (WHERE status='resolved' AND coalesce((approval->>'at')::timestamptz, updated_at) <= sla_due_at)::int AS sla_met,
-        count(*) FILTER (WHERE status='resolved' AND coalesce((approval->>'at')::timestamptz, updated_at) >  sla_due_at)::int AS sla_breached,
+        -- HONEST denominator: a breach is anything that failed to contain within SLA — contained-late,
+        -- failed-to-contain, OR still open past due (presumptive breach). The compliance % must not rise
+        -- when containment fails or while a critical burns past due. (declined/blocked = deliberate no-action
+        -- decisions, not containment-SLA events, so they're excluded from both met and breached.)
+        count(*) FILTER (WHERE
+          (status='resolved' AND coalesce((approval->>'at')::timestamptz, updated_at) > sla_due_at)
+          OR status='failed'
+          OR (status IN ('held','approving') AND now() > sla_due_at))::int AS sla_breached,
         count(*) FILTER (WHERE status IN ('held','approving') AND now() > sla_due_at)::int AS open_breaching
       FROM incidents ${where}`, params)).rows[0];
     const mttr = (await this.db.query(`
