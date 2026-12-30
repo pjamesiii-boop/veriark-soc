@@ -78,10 +78,32 @@ test("RLS ACTUALLY ENFORCES under a NON-BYPASSING role (SET ROLE) — scoped by 
   assert.ok(asSuper.length >= 2, "superuser bypasses RLS and sees all tenants");
 });
 
-test("RLS is ENABLED and FORCEd on incidents (owner-proof) — migration 007 matches hardened prod", async () => {
+test("migration 007 applied the FORCE flag (regression guard — NOT an enforcement proof)", async () => {
+  // Flag-only: proves the DDL ran, not that anything isolates. Enforcement is proven by the
+  // read-scoping test above and the write-rejection test below.
   const r = (await db.query("SELECT relrowsecurity, relforcerowsecurity FROM pg_class WHERE relname = 'incidents'")).rows[0];
   assert.equal(r.relrowsecurity, true, "RLS enabled on incidents");
   assert.equal(r.relforcerowsecurity, true, "RLS FORCEd — even the table owner is subject to the tenant policy");
+});
+
+test("RLS WITH CHECK rejects a cross-tenant WRITE under a set GUC (write-side enforcement, not flags)", async () => {
+  const a = await store.createInstitution({ name: "wa", slug: "wa" });
+  const b = await store.createInstitution({ name: "wb", slug: "wb" });
+  await db.query("DO $$ BEGIN IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname='veriark_rls_probe') THEN CREATE ROLE veriark_rls_probe NOSUPERUSER NOBYPASSRLS; END IF; END $$;");
+  await db.query("GRANT USAGE ON SCHEMA public TO veriark_rls_probe");
+  await db.query("GRANT SELECT, INSERT ON incidents TO veriark_rls_probe");
+
+  await assert.rejects(
+    () => db.withTx(async (c) => {
+      await c.query("SET LOCAL ROLE veriark_rls_probe");                       // tx-local → auto-resets on rollback
+      await c.query("SELECT set_config('app.institution', $1, true)", [a.id]); // scoped to tenant A
+      // attempt to write a row for tenant B while scoped to A → WITH CHECK (= USING) must reject it
+      await c.query(
+        "INSERT INTO incidents (institution_id, ref, exec_id, operation, status, severity, summary, target, detected_at, sla_due_at) VALUES ($1,'WX-1',gen_random_uuid(),'process_stop','held','high','x','t',now(),now())",
+        [b.id]);
+    }),
+    /row-level security/i,
+    "a non-bypassing role scoped to A cannot INSERT a row for B");
 });
 
 test("client report is redacted: role labels, no internal UUIDs, no raw content — but same verifiable hash", () => {
