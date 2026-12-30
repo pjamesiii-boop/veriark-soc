@@ -18,7 +18,7 @@ import { MockSensor } from "./sensor.js";
 import { EvidencePackage } from "./evidence.js";
 import { Db } from "./db.js";
 import { IncidentStore } from "./store.js";
-import { slaState } from "./sla.js";
+import { slaState, SLA_MINUTES } from "./sla.js";
 import { normalize as normalizeAlert } from "./normalize.js";
 import { buildReport, renderReportHTML } from "./report.js";
 import { TRUST_FLOOR } from "./trust-floor.js";
@@ -313,6 +313,18 @@ const server = http.createServer(async (req, res) => {
         incidents: rows.map((row) => ({ ...rowToView(row), institution: { name: row.institution_name, slug: row.institution_slug } })),
         total, truncated: total > rows.length, // never let a capped queue read as "all clear"
       });
+    }
+
+    // Operational SLA/metrics dashboard — aggregated over all incidents (or one client via ?slug=).
+    if (req.method === "GET" && p === "/api/metrics") {
+      const slug = url.searchParams.get("slug");
+      let institutionId = null;
+      if (slug && slug !== "__all__") {
+        const inst = await store.getInstitutionBySlug(slug);
+        if (!inst) return sendJSON(res, 404, { error: `unknown institution "${slug}"` });
+        institutionId = inst.id;
+      }
+      return sendJSON(res, 200, { metrics: await store.metrics({ institutionId }), slaWindows: SLA_MINUTES });
     }
 
     if (p === "/api/institutions") {

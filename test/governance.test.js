@@ -121,6 +121,27 @@ test("case management: assignment (reassignable) + append-only notes, tenant-sco
   assert.equal((await store.listNotes(other.id, inc.row.id)).length, 0, "notes are tenant-scoped");
 });
 
+test("metrics: caseload + SLA outcome (met vs breached by containment time) + breaching-now", async () => {
+  const a = await store.createInstitution({ name: "Metrico", slug: "metrico" });
+  const mk = async (id) => (await store.createIngested(a.id, canon(id), randomUUID(), "soc.contain")).row;
+  const r1 = await mk("m1"), r2 = await mk("m2"), r3 = await mk("m3");
+  // r1: resolved, contained BEFORE its SLA deadline → MET
+  await db.query("UPDATE incidents SET status='resolved', detected_at=now()-interval '20 min', sla_due_at=now()+interval '40 min', approval=jsonb_build_object('approver','a','at',(now()-interval '15 min')::text) WHERE id=$1", [r1.id]);
+  // r2: resolved, contained AFTER its SLA deadline → BREACHED
+  await db.query("UPDATE incidents SET status='resolved', detected_at=now()-interval '120 min', sla_due_at=now()-interval '60 min', approval=jsonb_build_object('approver','a','at',(now()-interval '10 min')::text) WHERE id=$1", [r2.id]);
+  // r3: still held, already past its SLA → breaching now
+  await db.query("UPDATE incidents SET status='held', sla_due_at=now()-interval '5 min' WHERE id=$1", [r3.id]);
+
+  const m = await store.metrics({ institutionId: a.id });
+  assert.equal(m.counts.total, 3);
+  assert.equal(m.counts.contained, 2, "two resolved");
+  assert.equal(m.counts.awaiting, 1, "one held");
+  assert.equal(m.counts.sla_met, 1, "r1 contained within SLA");
+  assert.equal(m.counts.sla_breached, 1, "r2 contained past SLA");
+  assert.equal(m.counts.open_breaching, 1, "r3 held past SLA");
+  assert.ok(m.mttr.n === 2 && Number(m.mttr.mean_s) > 0, "time-to-contain computed over resolved");
+});
+
 test("trust floor is a versioned artifact carrying the honesty refusals", () => {
   assert.ok(TRUST_FLOOR.version && TRUST_FLOOR.updated);
   assert.ok(TRUST_FLOOR.guarantees.length && TRUST_FLOOR.humanGates.length && TRUST_FLOOR.dataHandling.length);

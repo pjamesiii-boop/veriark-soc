@@ -146,6 +146,33 @@ export class IncidentStore {
     return (await this.db.query("SELECT count(*)::int AS n FROM incidents")).rows[0].n;
   }
 
+  // Operational metrics for the SLA/metrics dashboard — accurate aggregation over ALL incidents (not the
+  // capped triage queue). institutionId scopes to one client. SLA outcome + time-to-contain use the STABLE
+  // containment time (approval timestamp, falling back to updated_at). No MTTD: we have alert-arrival time,
+  // not breach-start, so "mean time to detect" would be fabricated — we don't report it.
+  async metrics({ institutionId = null } = {}) {
+    const where = institutionId ? "WHERE institution_id = $1" : "";
+    const params = institutionId ? [institutionId] : [];
+    const counts = (await this.db.query(`
+      SELECT count(*)::int AS total,
+        count(*) FILTER (WHERE status='held')::int      AS awaiting,
+        count(*) FILTER (WHERE status='approving')::int AS in_progress,
+        count(*) FILTER (WHERE status='resolved')::int  AS contained,
+        count(*) FILTER (WHERE status='rejected')::int  AS declined,
+        count(*) FILTER (WHERE status='denied')::int    AS blocked,
+        count(*) FILTER (WHERE status='failed')::int    AS failed,
+        count(*) FILTER (WHERE status='resolved' AND coalesce((approval->>'at')::timestamptz, updated_at) <= sla_due_at)::int AS sla_met,
+        count(*) FILTER (WHERE status='resolved' AND coalesce((approval->>'at')::timestamptz, updated_at) >  sla_due_at)::int AS sla_breached,
+        count(*) FILTER (WHERE status IN ('held','approving') AND now() > sla_due_at)::int AS open_breaching
+      FROM incidents ${where}`, params)).rows[0];
+    const mttr = (await this.db.query(`
+      SELECT count(*)::int AS n,
+        EXTRACT(EPOCH FROM percentile_cont(0.5) WITHIN GROUP (ORDER BY (coalesce((approval->>'at')::timestamptz, updated_at) - detected_at)))::bigint AS median_s,
+        EXTRACT(EPOCH FROM avg(coalesce((approval->>'at')::timestamptz, updated_at) - detected_at))::bigint AS mean_s
+      FROM incidents WHERE status='resolved'${institutionId ? " AND institution_id = $1" : ""}`, params)).rows[0];
+    return { counts, mttr };
+  }
+
   // claim atomically moves a held incident to 'approving' — the at-most-once gate. Exactly one of N
   // concurrent callers gets the row back; the losers get null (already in progress / closed / wrong
   // tenant). Mirrors Raptor SOAR's conditional-UPDATE claim.

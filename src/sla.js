@@ -23,7 +23,10 @@ export function slaState(incident, now = new Date()) {
   const status = incident.status;
   if (!OPEN.has(status)) {
     if (status !== "resolved") return "closed"; // denied/rejected/failed have no SLA outcome to report
-    const closedAt = new Date(incident.updated_at ?? incident.updatedAt ?? now);
+    // Resolution time = the human-approval (containment) timestamp — STABLE: it does not move when the
+    // row is later touched (assignment, QA sign-off). Fall back to updated_at only if no approval exists.
+    const appr = incident.approval;
+    const closedAt = new Date((appr && appr.at) || incident.updated_at || incident.updatedAt || now);
     return closedAt <= due ? "met" : "breached";
   }
   const msLeft = due.getTime() - now.getTime();

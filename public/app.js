@@ -8,6 +8,7 @@ let incidents = [];      // the queue for the current scope (all clients, or one
 let selected = null;
 let roster = [];         // analyst roster (for assignment)
 let rosterById = {};     // id -> display name
+let metricsOpen = false; // the SLA/metrics dashboard is showing (vs incident detail)
 
 async function api(method, path, body) {
   const r = await fetch(path, { method, credentials: "same-origin", headers: { "content-type": "application/json" }, body: body ? JSON.stringify(body) : undefined });
@@ -49,6 +50,7 @@ async function boot() {
   rosterById = Object.fromEntries(roster.map((a) => [a.id, a.displayName || a.display_name || a.username]));
 
   $("#simulate").onclick = simulate;
+  $("#metricsBtn").onclick = () => { metricsOpen = true; selected = null; renderQueue(); renderMetrics(); };
   await refresh();
 }
 
@@ -86,7 +88,8 @@ async function refresh() {
   const trunc = truncated ? ` · showing ${incidents.length} of ${total} — pick a client to see all of theirs` : "";
   $("#queueHead").textContent = `Triage queue — ${scope}${held ? ` · ${held} awaiting approval` : ""}${trunc}`;
   renderQueue();
-  if (selected) { const s = incidents.find((i) => i.id === selected); if (s) renderDetail(s); else showEmpty(); }
+  if (metricsOpen) renderMetrics();
+  else if (selected) { const s = incidents.find((i) => i.id === selected); if (s) renderDetail(s); else showEmpty(); }
   else showEmpty();
 }
 
@@ -149,7 +152,7 @@ function renderQueue() {
       <div class="r">${badge(i.status)}${slaChip(i.sla)}</div>
     </div>`).join("");
   for (const el of list.querySelectorAll(".inc")) {
-    const open = () => { selected = el.dataset.id; renderQueue(); renderDetail(incidents.find((i) => i.id === selected)); };
+    const open = () => { metricsOpen = false; selected = el.dataset.id; renderQueue(); renderDetail(incidents.find((i) => i.id === selected)); };
     el.onclick = open;
     el.onkeydown = (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); open(); } };
   }
@@ -326,6 +329,61 @@ async function simulate() {
   const r = await api("POST", `/api/institutions/${slug}/incidents`);
   if (r.body.incident) { selected = r.body.incident.id; await refresh(); }
   else if (r.body.error) showError(r.body.error);
+}
+
+function fmtDur(s) {
+  if (s == null || isNaN(s)) return "—";
+  s = Math.max(0, Math.round(Number(s)));
+  if (s < 60) return `${s}s`;
+  const m = Math.round(s / 60);
+  if (m < 60) return `${m}m`;
+  const h = Math.floor(m / 60), rm = m % 60;
+  if (h < 24) return rm ? `${h}h ${rm}m` : `${h}h`;
+  const d = Math.floor(h / 24), rh = h % 24;
+  return rh ? `${d}d ${rh}h` : `${d}d`;
+}
+
+// SLA/metrics dashboard — aggregated over ALL incidents for the current scope (all clients, or one).
+async function renderMetrics() {
+  const el = $("#detail");
+  el.innerHTML = `<div class="empty"><div class="eh">Loading metrics…</div></div>`;
+  const q = currentSlug === "__all__" ? "" : `?slug=${encodeURIComponent(currentSlug)}`;
+  const body = (await api("GET", `/api/metrics${q}`)).body;
+  const c = (body.metrics && body.metrics.counts) || {};
+  const mt = (body.metrics && body.metrics.mttr) || {};
+  const win = body.slaWindows || {};
+  const scope = currentSlug === "__all__" ? "All clients" : ((institutions.find((i) => i.slug === currentSlug) || {}).name || currentSlug);
+  const concluded = (c.sla_met || 0) + (c.sla_breached || 0);
+  const pct = concluded ? Math.round((c.sla_met / concluded) * 100) : null;
+  el.innerHTML = `<div class="metrics">
+    <div class="mhead">Operational metrics — ${esc(scope)}</div>
+    <div class="mgrid">
+      <div class="mcard">
+        <div class="mlabel">SLA compliance</div>
+        <div class="mbig ${pct === null ? "" : pct >= 90 ? "good" : pct >= 75 ? "warn" : "bad"}">${pct === null ? "—" : pct + "%"}</div>
+        <div class="msub">${c.sla_met || 0} met · ${c.sla_breached || 0} breached${concluded ? "" : " · no concluded incidents yet"}</div>
+        ${c.open_breaching ? `<div class="mflag">⚠ ${c.open_breaching} open incident${c.open_breaching === 1 ? "" : "s"} past SLA right now</div>` : ``}
+      </div>
+      <div class="mcard">
+        <div class="mlabel">Time to contain <span class="mhint">detection → human-approved containment</span></div>
+        <div class="mbig">${fmtDur(mt.median_s)}</div>
+        <div class="msub">median · mean ${fmtDur(mt.mean_s)} · over ${mt.n || 0} contained</div>
+      </div>
+      <div class="mcard mcard-wide">
+        <div class="mlabel">Caseload</div>
+        <div class="mstats">
+          <span><b>${c.total || 0}</b> total</span>
+          <span class="s-held"><b>${c.awaiting || 0}</b> awaiting approval</span>
+          <span><b>${c.in_progress || 0}</b> in progress</span>
+          <span class="s-ok"><b>${c.contained || 0}</b> contained</span>
+          <span><b>${c.declined || 0}</b> declined</span>
+          <span><b>${c.blocked || 0}</b> blocked</span>
+          ${c.failed ? `<span class="s-bad"><b>${c.failed}</b> failed</span>` : ``}
+        </div>
+      </div>
+    </div>
+    <div class="mnote">SLA windows by severity (build-time defaults, not a client commitment): critical ${esc(win.critical ?? 15)}m · high ${esc(win.high ?? 60)}m · medium ${esc(win.medium ?? 240)}m · low ${esc(win.low ?? 1440)}m. Time-to-contain is measured from alert detection, not breach start — we don't report a fabricated "mean time to detect."</div>
+  </div>`;
 }
 
 boot();

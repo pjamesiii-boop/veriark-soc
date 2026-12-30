@@ -105,6 +105,22 @@
   #noteBody{width:100%;background:#0e1626;border:1px solid var(--line2);border-radius:8px;padding:9px 11px;color:var(--ink);font:inherit;font-size:13px;resize:vertical;margin-top:8px}
   #noteBody:focus-visible{outline:2px solid var(--blue);outline-offset:1px}
   #noteForm .btn{margin-top:8px}
+  .metrics{padding:22px}
+  .mhead{font-size:13px;letter-spacing:.1em;text-transform:uppercase;color:var(--faint);margin-bottom:16px}
+  .mgrid{display:grid;grid-template-columns:repeat(2,1fr);gap:16px}
+  .mcard{background:var(--panel);border:1px solid var(--line);border-radius:var(--r-lg);padding:18px 20px}
+  .mcard-wide{grid-column:1 / -1}
+  .mlabel{font-size:12px;letter-spacing:.08em;text-transform:uppercase;color:var(--orange);margin-bottom:10px}
+  .mhint{text-transform:none;letter-spacing:0;color:var(--faint);font-weight:400;font-size:11px}
+  .mbig{font-size:40px;font-weight:800;line-height:1;font-variant-numeric:tabular-nums}
+  .mbig.good{color:var(--greenink)} .mbig.warn{color:var(--amber)} .mbig.bad{color:#ff93a0}
+  .msub{color:var(--muted);font-size:13px;margin-top:8px}
+  .mflag{margin-top:10px;color:#ffb3bd;background:rgba(255,93,108,.1);border:1px solid rgba(255,93,108,.35);border-radius:8px;padding:7px 10px;font-size:12.5px;font-weight:600}
+  .mstats{display:flex;flex-wrap:wrap;gap:10px 22px;font-size:14px}
+  .mstats span{color:var(--muted)} .mstats b{color:var(--ink);font-size:18px;font-variant-numeric:tabular-nums;margin-right:4px}
+  .mstats .s-held b{color:var(--amber)} .mstats .s-ok b{color:var(--greenink)} .mstats .s-bad b{color:#ff93a0}
+  .mnote{color:var(--faint);font-size:12px;margin-top:16px;max-width:80ch;line-height:1.5}
+  @media (max-width:860px){.mgrid{grid-template-columns:1fr}}
   .anchored{display:inline-flex;align-items:center;gap:8px;background:rgba(46,224,138,.12);color:var(--greenink);
     border:1px solid rgba(46,224,138,.3);padding:6px 12px;border-radius:999px;font-weight:700;font-size:13px}
   .note{color:var(--faint);font-size:12px;margin-top:10px}
@@ -147,6 +163,7 @@
       <span id="whoRole" class="rolechip"></span>
       <button class="btn ghost" id="logout">Sign out</button>
     </div>
+    <button class="btn" id="metricsBtn">📊 Metrics</button>
     <button class="btn primary" id="simulate">⚡ Simulate incoming alert</button>
   </header>
   <main class="wrap">
