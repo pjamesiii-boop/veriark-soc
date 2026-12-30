@@ -6,6 +6,8 @@ let institutions = [];
 let currentSlug = "__all__"; // "__all__" = unified cross-client triage view (default)
 let incidents = [];      // the queue for the current scope (all clients, or one)
 let selected = null;
+let roster = [];         // analyst roster (for assignment)
+let rosterById = {};     // id -> display name
 
 async function api(method, path, body) {
   const r = await fetch(path, { method, credentials: "same-origin", headers: { "content-type": "application/json" }, body: body ? JSON.stringify(body) : undefined });
@@ -41,6 +43,10 @@ async function boot() {
   sel.innerHTML = `<option value="__all__">All clients</option>` + institutions.map((i) => `<option value="${esc(i.slug)}">${esc(i.name)}</option>`).join("");
   sel.value = "__all__"; currentSlug = "__all__";
   sel.onchange = () => { currentSlug = sel.value; selected = null; refresh(); };
+
+  const ro = (await api("GET", "/api/analysts")).body;
+  roster = ro.analysts || [];
+  rosterById = Object.fromEntries(roster.map((a) => [a.id, a.displayName || a.display_name || a.username]));
 
   $("#simulate").onclick = simulate;
   await refresh();
@@ -139,7 +145,7 @@ function renderQueue() {
     <div class="inc ${i.id === selected ? "sel" : ""}" data-id="${i.id}" tabindex="0" role="button" aria-label="Incident ${esc(i.ref)} for ${esc(i.institution ? i.institution.name : "")}">
       <span class="sev ${esc(i.incident.severity)}" aria-hidden="true"></span>
       <div><div class="t">${esc(i.incident.summary)}</div>
-        <div class="m"><b class="client">${esc(i.institution ? i.institution.name : "")}</b> · ${esc(i.ref)} · ${esc(i.incident.target)} · ${esc(i.incident.severity)}</div></div>
+        <div class="m"><b class="client">${esc(i.institution ? i.institution.name : "")}</b> · ${esc(i.ref)} · ${esc(i.incident.target)} · ${esc(i.incident.severity)}${i.assignedAnalystId ? ` · <span class="assignee">${esc(rosterById[i.assignedAnalystId] || "assigned")}</span>` : ""}</div></div>
       <div class="r">${badge(i.status)}${slaChip(i.sla)}</div>
     </div>`).join("");
   for (const el of list.querySelectorAll(".inc")) {
@@ -198,6 +204,36 @@ function qaCard(i) {
   return `<div class="qa"><h3>Quality sign-off</h3><div class="note">${esc(why)}</div></div>`;
 }
 
+// Case card — assignment + append-only activity notes (operational; never in the client report/evidence).
+function caseCard(i) {
+  const assigned = i.assignedAnalystId;
+  const opts = `<option value="">Unassigned</option>` + roster.map((a) => {
+    const name = esc(a.displayName || a.display_name || a.username);
+    const you = me && a.id === me.id ? " (you)" : "";
+    return `<option value="${esc(a.id)}"${a.id === assigned ? " selected" : ""}>${name}${you}</option>`;
+  }).join("");
+  const canTake = me && assigned !== me.id;
+  return `<div class="card"><h3>Case</h3>
+    <div class="kv"><span class="l">Assigned to</span><span class="v casev">
+      <select id="assignSel" aria-label="Assign this case">${opts}</select>
+      ${canTake ? `<button class="btn" id="takeCase" type="button">Take</button>` : ``}</span></div>
+    <div class="caselabel">Activity notes</div>
+    <div class="notes" id="notesList"><div class="note muted">Loading…</div></div>
+    <form id="noteForm">
+      <textarea id="noteBody" rows="2" placeholder="Add an investigation note…" aria-label="New note"></textarea>
+      <button class="btn primary" id="addNote" type="submit">Add note</button>
+    </form></div>`;
+}
+
+async function loadNotes(i) {
+  const el = $("#notesList"); if (!el) return;
+  const d = (await api("GET", `/api/institutions/${i.institution.slug}/incidents/${i.id}/notes`)).body;
+  const notes = d.notes || [];
+  el.innerHTML = notes.length
+    ? notes.map((n) => `<div class="note"><div class="nmeta">${esc(n.author_name)} · ${esc(new Date(n.created_at).toLocaleString())}</div><div class="nbody">${esc(n.body)}</div></div>`).join("")
+    : `<div class="note muted">No notes yet — add the first investigation note.</div>`;
+}
+
 function renderDetail(i) {
   if (!i) return showEmpty();
   i.institution = i.institution || { slug: currentSlug, name: "" }; // defensive: all actions/links deref i.institution.slug
@@ -233,7 +269,8 @@ function renderDetail(i) {
       <div class="kv"><span class="l">Intake source</span><span class="v">${esc(sourceLabel(i.incident.source))}${i.incident.externalId ? ` · <span class="mono">${esc(i.incident.externalId)}</span>` : ""}</span></div>
     </div>
     ${govCard(i)}
-    ${action}`;
+    ${action}
+    ${caseCard(i)}`;
 
   const ap = $("#approve");
   if (ap) ap.onclick = async () => {
@@ -251,6 +288,28 @@ function renderDetail(i) {
     await refresh();
     if (r.body.error) showError(`QA sign-off failed: ${r.body.error}`);
   };
+  // case management: assignment + append-only notes
+  const asel = $("#assignSel");
+  if (asel) asel.onchange = async () => {
+    await api("POST", `/api/institutions/${i.institution.slug}/incidents/${i.id}/assign`, { analystId: asel.value || null });
+    await refresh();
+  };
+  const take = $("#takeCase");
+  if (take) take.onclick = async () => {
+    await api("POST", `/api/institutions/${i.institution.slug}/incidents/${i.id}/assign`, { analystId: me.id });
+    await refresh();
+  };
+  const nf = $("#noteForm");
+  if (nf) nf.onsubmit = async (e) => {
+    e.preventDefault();
+    const ta = $("#noteBody"); const text = ta.value.trim();
+    if (!text) return;
+    const btn = $("#addNote"); btn.disabled = true;
+    const r = await api("POST", `/api/institutions/${i.institution.slug}/incidents/${i.id}/notes`, { body: text });
+    if (r.body.note) { ta.value = ""; await loadNotes(i); } else if (r.body.error) showError(r.body.error);
+    btn.disabled = false;
+  };
+  loadNotes(i);
 }
 
 function showError(msg) {

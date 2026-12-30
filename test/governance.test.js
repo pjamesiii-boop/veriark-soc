@@ -101,6 +101,26 @@ test("listAll: cross-client triage — carries institution name + slug, awaiting
   assert.ok(all.findIndex((x) => x.id === r2.row.id) < all.findIndex((x) => x.id === r1.row.id), "held (awaiting approval) sorts above resolved");
 });
 
+test("case management: assignment (reassignable) + append-only notes, tenant-scoped", async () => {
+  const inst = await store.createInstitution({ name: "CaseCo", slug: "caseco" });
+  const an = await store.createAnalyst({ username: "cmu1", displayName: "Analyst One", passwordHash: "h", passwordSalt: "s", role: "senior" });
+  const inc = await store.createIngested(inst.id, canon("c1"), randomUUID(), "soc.contain");
+
+  let row = await store.assignIncident(inst.id, inc.row.id, an.id);
+  assert.equal(row.assigned_analyst_id, an.id, "assigned to the analyst");
+  row = await store.assignIncident(inst.id, inc.row.id, null);
+  assert.equal(row.assigned_analyst_id, null, "assignment is clearable/reassignable");
+
+  await store.addNote(inst.id, inc.row.id, { authorAnalystId: an.id, authorName: "Analyst One", body: "first" });
+  await store.addNote(inst.id, inc.row.id, { authorAnalystId: an.id, authorName: "Analyst One", body: "second" });
+  const notes = await store.listNotes(inst.id, inc.row.id);
+  assert.equal(notes.length, 2, "both notes recorded");
+  assert.deepEqual(notes.map((n) => n.body), ["first", "second"], "append-only, chronological");
+
+  const other = await store.createInstitution({ name: "Other", slug: "other" });
+  assert.equal((await store.listNotes(other.id, inc.row.id)).length, 0, "notes are tenant-scoped");
+});
+
 test("trust floor is a versioned artifact carrying the honesty refusals", () => {
   assert.ok(TRUST_FLOOR.version && TRUST_FLOOR.updated);
   assert.ok(TRUST_FLOOR.guarantees.length && TRUST_FLOOR.humanGates.length && TRUST_FLOOR.dataHandling.length);

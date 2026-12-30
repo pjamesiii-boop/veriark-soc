@@ -92,6 +92,19 @@
   .chain .ok{color:var(--greenink);font-size:12px;font-weight:700}
   .chain .pend{color:var(--faint);font-size:12px;font-weight:700}
   .muted{color:var(--muted)}
+  .inc .assignee{color:#8df0bf;font-weight:600}
+  .casev{display:flex;gap:8px;align-items:center;flex-wrap:wrap;justify-content:flex-end}
+  .caselabel{margin-top:14px;color:var(--muted);font-size:12px;letter-spacing:.08em;text-transform:uppercase}
+  .notes{display:flex;flex-direction:column;gap:8px;margin-top:8px;max-height:280px;overflow:auto}
+  .note{background:var(--panel2);border:1px solid var(--line);border-radius:8px;padding:8px 11px;font-size:13px}
+  .note.muted{color:var(--faint);background:transparent;border-style:dashed}
+  .nmeta{color:var(--faint);font-size:11px;margin-bottom:3px}
+  .nbody{white-space:pre-wrap;word-break:break-word}
+  #assignSel{background:#16233c;color:var(--ink);border:1px solid var(--line2);border-radius:var(--r);padding:7px 10px;font-size:13px;font-weight:600}
+  #assignSel:focus-visible{outline:2px solid var(--blue);outline-offset:1px}
+  #noteBody{width:100%;background:#0e1626;border:1px solid var(--line2);border-radius:8px;padding:9px 11px;color:var(--ink);font:inherit;font-size:13px;resize:vertical;margin-top:8px}
+  #noteBody:focus-visible{outline:2px solid var(--blue);outline-offset:1px}
+  #noteForm .btn{margin-top:8px}
   .anchored{display:inline-flex;align-items:center;gap:8px;background:rgba(46,224,138,.12);color:var(--greenink);
     border:1px solid rgba(46,224,138,.3);padding:6px 12px;border-radius:999px;font-weight:700;font-size:13px}
   .note{color:var(--faint);font-size:12px;margin-top:10px}

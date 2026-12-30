@@ -96,6 +96,26 @@ export class IncidentStore {
       "SELECT * FROM incidents WHERE institution_id = $1 AND id = $2", [institutionId, id])).rows[0] ?? null;
   }
 
+  // --- case management: assignment (mutable metadata) + append-only analyst notes (operational) ---
+  async assignIncident(institutionId, id, analystId) {
+    const r = await this.db.query(
+      "UPDATE incidents SET assigned_analyst_id = $3, updated_at = now() WHERE institution_id = $1 AND id = $2 RETURNING *",
+      [institutionId, id, analystId || null]);
+    return r.rows[0] ?? null;
+  }
+  async addNote(institutionId, incidentId, { authorAnalystId, authorName, body }) {
+    const r = await this.db.query(
+      `INSERT INTO case_notes (incident_id, institution_id, author_analyst_id, author_name, body)
+       VALUES ($1,$2,$3,$4,$5) RETURNING id, author_name, body, created_at`,
+      [incidentId, institutionId, authorAnalystId || null, authorName, body]);
+    return r.rows[0];
+  }
+  async listNotes(institutionId, incidentId) {
+    return (await this.db.query(
+      "SELECT id, author_name, body, created_at FROM case_notes WHERE institution_id = $1 AND incident_id = $2 ORDER BY created_at ASC",
+      [institutionId, incidentId])).rows;
+  }
+
   async list(institutionId, { status } = {}) {
     const params = [institutionId];
     let sql = "SELECT * FROM incidents WHERE institution_id = $1";

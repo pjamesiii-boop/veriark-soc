@@ -74,6 +74,7 @@ function rowToView(row) {
     incident: { id: row.ref, summary: row.summary, target: row.target, severity: row.severity, detectedAt: row.detected_at, rule: row.rule, sources: row.sources ?? [], source: row.source, externalId: row.external_id },
     decision: row.decision, approval: row.approval, action: row.action, evidence,
     qa: row.qa ?? null, approverId: row.approver_analyst_id ?? null,
+    assignedAnalystId: row.assigned_analyst_id ?? null,
     sla: { dueAt: row.sla_due_at, state: slaState(row) },
   };
 }
@@ -490,6 +491,34 @@ const server = http.createServer(async (req, res) => {
           await store.setStatus(inst.id, id, "held");
         }
         return sendJSON(res, 200, { incident: rowToView(await store.get(inst.id, id)), error: e.message });
+      }
+    }
+
+    // Case management — assignment + append-only analyst notes (any authenticated analyst; operational,
+    // never part of the client report or the anchored evidence).
+    m = p.match(/^\/api\/institutions\/([^/]+)\/incidents\/([^/]+)\/assign$/);
+    if (req.method === "POST" && m) {
+      const inst = await store.getInstitutionBySlug(m[1]);
+      if (!inst) return sendJSON(res, 404, { error: `unknown institution "${m[1]}"` });
+      const b = await body(req);
+      if (b.analystId && !(await store.getAnalystById(b.analystId))) return sendJSON(res, 400, { error: "unknown analyst" });
+      const updated = await store.assignIncident(inst.id, m[2], b.analystId ?? null); // null clears the assignment
+      if (!updated) return sendJSON(res, 404, { error: "incident not found" });
+      return sendJSON(res, 200, { incident: rowToView(updated) });
+    }
+    m = p.match(/^\/api\/institutions\/([^/]+)\/incidents\/([^/]+)\/notes$/);
+    if (m) {
+      const inst = await store.getInstitutionBySlug(m[1]);
+      if (!inst) return sendJSON(res, 404, { error: `unknown institution "${m[1]}"` });
+      if (!(await store.get(inst.id, m[2]))) return sendJSON(res, 404, { error: "incident not found" });
+      if (req.method === "GET") return sendJSON(res, 200, { notes: await store.listNotes(inst.id, m[2]) });
+      if (req.method === "POST") {
+        const b = await body(req);
+        const text = String(b.body ?? "").trim();
+        if (!text) return sendJSON(res, 400, { error: "a note can't be empty" });
+        if (text.length > 4000) return sendJSON(res, 400, { error: "note too long (max 4000 characters)" });
+        const note = await store.addNote(inst.id, m[2], { authorAnalystId: analyst.id, authorName: analyst.display_name, body: text });
+        return sendJSON(res, 201, { note });
       }
     }
 
