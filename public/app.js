@@ -9,6 +9,7 @@ let selected = null;
 let roster = [];         // analyst roster (for assignment)
 let rosterById = {};     // id -> display name
 let metricsOpen = false; // the SLA/metrics dashboard is showing (vs incident detail)
+let onboardState = null; // the client-onboarding wizard's step state (lead only), null when not onboarding
 
 async function api(method, path, body) {
   const r = await fetch(path, { method, credentials: "same-origin", headers: { "content-type": "application/json" }, body: body ? JSON.stringify(body) : undefined });
@@ -38,20 +39,27 @@ async function boot() {
   $("#liveTxt").textContent = cfg.live ? "LIVE · governed enforcement" : "DEMO · simulated decisions (not connected to live governance)";
   if (!cfg.live) live.style.filter = "grayscale(.5)";
 
-  const d = (await api("GET", "/api/institutions")).body;
-  institutions = d.institutions || [];
-  const sel = $("#inst");
-  sel.innerHTML = `<option value="__all__">All clients</option>` + institutions.map((i) => `<option value="${esc(i.slug)}">${esc(i.name)}</option>`).join("");
-  sel.value = "__all__"; currentSlug = "__all__";
-  sel.onchange = () => { currentSlug = sel.value; selected = null; refresh(); };
+  await loadInstitutions("__all__");
+  $("#inst").onchange = () => { currentSlug = $("#inst").value; selected = null; metricsOpen = false; onboardState = null; refresh(); };
 
   const ro = (await api("GET", "/api/analysts")).body;
   roster = ro.analysts || [];
   rosterById = Object.fromEntries(roster.map((a) => [a.id, a.displayName || a.display_name || a.username]));
 
   $("#simulate").onclick = simulate;
-  $("#metricsBtn").onclick = () => { metricsOpen = true; selected = null; renderQueue(); renderMetrics(); };
+  $("#metricsBtn").onclick = () => { metricsOpen = true; selected = null; onboardState = null; renderQueue(); renderMetrics(); };
+  if (me.role === "lead") { const ob = $("#onboardBtn"); ob.hidden = false; ob.onclick = () => renderOnboard(true); }
   await refresh();
+}
+
+// Load (or reload) the client-institution dropdown, selecting `slug` if it exists (else All clients).
+async function loadInstitutions(slug) {
+  const d = (await api("GET", "/api/institutions")).body;
+  institutions = d.institutions || [];
+  const sel = $("#inst");
+  sel.innerHTML = `<option value="__all__">All clients</option>` + institutions.map((i) => `<option value="${esc(i.slug)}">${esc(i.name)}</option>`).join("");
+  const val = slug && institutions.some((i) => i.slug === slug) ? slug : "__all__";
+  sel.value = val; currentSlug = val;
 }
 
 function showLogin() {
@@ -88,7 +96,8 @@ async function refresh() {
   const trunc = truncated ? ` · showing ${incidents.length} of ${total} — pick a client to see all of theirs` : "";
   $("#queueHead").textContent = `Triage queue — ${scope}${held ? ` · ${held} awaiting approval` : ""}${trunc}`;
   renderQueue();
-  if (metricsOpen) renderMetrics();
+  if (onboardState) renderOnboard(false);
+  else if (metricsOpen) renderMetrics();
   else if (selected) { const s = incidents.find((i) => i.id === selected); if (s) renderDetail(s); else showEmpty(); }
   else showEmpty();
 }
@@ -152,7 +161,7 @@ function renderQueue() {
       <div class="r">${badge(i.status)}${slaChip(i.sla)}</div>
     </div>`).join("");
   for (const el of list.querySelectorAll(".inc")) {
-    const open = () => { metricsOpen = false; selected = el.dataset.id; renderQueue(); renderDetail(incidents.find((i) => i.id === selected)); };
+    const open = () => { metricsOpen = false; onboardState = null; selected = el.dataset.id; renderQueue(); renderDetail(incidents.find((i) => i.id === selected)); };
     el.onclick = open;
     el.onkeydown = (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); open(); } };
   }
@@ -480,6 +489,187 @@ async function renderMetrics() {
     };
     const reset = $("#slaReset");
     if (reset) reset.onclick = () => save(null); // null clears overrides → back to build-time defaults
+  }
+}
+
+// ---- Client onboarding wizard (lead only) ----
+const slugify = (s) => String(s).toLowerCase().trim().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 60);
+function wireCopy(btnId, text) {
+  const b = $("#" + btnId); if (!b) return;
+  b.onclick = async () => { try { await navigator.clipboard.writeText(text); const t = b.textContent; b.textContent = "Copied ✓"; setTimeout(() => { b.textContent = t; }, 1500); } catch { b.textContent = "Copy failed — select manually"; } };
+}
+
+function renderOnboard(reset) {
+  metricsOpen = false; selected = null; renderQueue();
+  if (reset || !onboardState) onboardState = { step: 1, slug: null, name: null, ingestToken: null, clientUser: null, testDone: false };
+  const S = onboardState;
+  const el = $("#detail");
+  const steps = ["Client", "Credentials", "Engagement", "Login", "Go live"];
+  const prog = steps.map((_, ix) => `<i class="${ix + 1 < S.step ? "done" : ix + 1 === S.step ? "now" : ""}"></i>`).join("");
+  const head = (title, orient) => `
+    <div class="wizhead"><h3>${esc(title)}</h3><span class="wizstep">Step ${S.step} of ${steps.length}</span></div>
+    <div class="wizorient">${orient}</div>
+    <div class="wizprog">${prog}</div>`;
+  let card = "";
+
+  if (S.step === 1) {
+    card = head("Onboard a client", "Stand up a new client on the SOC in one pass — you'll get an ingest credential, set the engagement terms, create the client's login, and send a first test alert to confirm the pipeline is live.") + `
+      <div class="wizcard">
+        <div class="wizrow"><label for="obName">Client name</label><input id="obName" placeholder="Accra Trust Bank" autocomplete="off"><div class="hint">Shown to analysts and on the client's reports.</div></div>
+        <div class="wizrow"><label for="obSlug">URL slug</label><input id="obSlug" placeholder="accra-trust-bank" autocomplete="off"><div class="hint">Lowercase; used in links and the ingest endpoint. Auto-filled from the name — edit if needed.</div></div>
+        <div class="wizactions"><button class="btn primary" id="obCreate">Create client tenant</button><button class="btn" id="obCancel">Cancel</button><span class="wizmsg" id="obMsg"></span></div>
+      </div>`;
+  } else if (S.step === 2) {
+    const ingestUrl = `${location.origin}/api/institutions/${S.slug}/ingest`;
+    const curl = `curl -X POST ${ingestUrl} \\\n  -H "x-veriark-ingest-token: ${S.ingestToken}" \\\n  -H "content-type: application/json" \\\n  -d '{"id":"alert-1","severity":"high","description":"...","host":"..."}'`;
+    card = head("Ingest credential", `<b>${esc(S.name)}</b> is created. This is how its security tools send alerts into the SOC — copy the token now, it's shown only once.`) + `
+      <div class="wizcard">
+        <div class="secret">
+          <span class="slabel">Ingest token — shown once</span>
+          <div class="sval"><code id="obTok">${esc(S.ingestToken)}</code><button class="btn copybtn" id="obCopyTok">Copy</button></div>
+          <span class="warn">⚠ Copy this now. It's stored only as a hash and cannot be shown again. If lost, you'll rotate it.</span>
+        </div>
+        <div class="wizrow"><label>How the client's tools send alerts</label><div class="curlbox">${esc(curl)}</div><button class="btn copybtn" id="obCopyCurl">Copy command</button></div>
+        <div class="wizactions"><button class="btn primary" id="obNext2">Continue</button></div>
+      </div>`;
+  } else if (S.step === 3) {
+    card = head("Engagement terms", "Set the terms of the engagement. All optional — you can refine any of them later from the client's Metrics view.") + `
+      <div class="wizcard">
+        <div class="wizrow"><label for="obResidency">Data residency (optional)</label><input id="obResidency" placeholder="e.g. Ghana" autocomplete="off"></div>
+        <div class="wizrow"><label for="obRetention">Incident retention (days)</label><input id="obRetention" type="number" min="7" max="3650" value="90"><div class="hint">Incidents are automatically deleted after this window. 7–3650.</div></div>
+        <div class="wizrow"><label for="obDpa">DPA version (optional)</label><input id="obDpa" placeholder="e.g. 2026.1" autocomplete="off"></div>
+        <label style="font-size:12px;color:var(--muted);font-weight:500">Contracted SLA — minutes to respond (optional; blank = defaults 15/60/240/1440)</label>
+        <div class="wizgrid" style="margin:6px 0 16px">
+          ${["critical", "high", "medium", "low"].map((s, i) => `<div class="wizrow" style="margin-bottom:0"><label for="obSla-${s}">${s}</label><input id="obSla-${s}" type="number" min="1" max="10080" placeholder="${[15, 60, 240, 1440][i]}"></div>`).join("")}
+        </div>
+        <div class="wizrow"><label for="obWebhook">Client alert webhook (optional)</label><input id="obWebhook" type="url" placeholder="https://…  ntfy, Slack, or any POST endpoint"><div class="hint">Where the client is notified of new incidents & SLA breaches. The operator (Veriark) channel is separate.</div></div>
+        <div class="wizactions"><button class="btn primary" id="obSaveEng">Save terms & continue</button><button class="btn" id="obSkipEng">Skip for now</button><span class="wizmsg" id="obMsg"></span></div>
+      </div>`;
+  } else if (S.step === 4) {
+    if (!S.clientUser) {
+      card = head("Client login", `Create the login the client uses to see their own incidents and verifiable reports. They sign in at the client portal — separate from the analyst console.`) + `
+        <div class="wizcard">
+          <div class="wizrow"><label for="obCName">Client contact name</label><input id="obCName" placeholder="Ama Mensah" autocomplete="off"></div>
+          <div class="wizrow"><label for="obCUser">Username (email)</label><input id="obCUser" placeholder="ciso@client.com" autocapitalize="none" autocomplete="off"></div>
+          <div class="wizactions"><button class="btn primary" id="obCreateUser">Create client login</button><button class="btn" id="obSkipUser">Skip for now</button><span class="wizmsg" id="obMsg"></span></div>
+        </div>`;
+    } else {
+      card = head("Client login", `Login created for <b>${esc(S.clientUser.displayName)}</b>. Share this one-time password with the client over a secure channel.`) + `
+        <div class="wizcard">
+          <div class="secret">
+            <span class="slabel">One-time password — ${esc(S.clientUser.username)}</span>
+            <div class="sval"><code id="obPw">${esc(S.clientUser.tempPassword)}</code><button class="btn copybtn" id="obCopyPw">Copy</button></div>
+            <span class="warn">⚠ Shown once. Share it securely; the client signs in at the portal below. (Self-service password reset is a planned capability.)</span>
+          </div>
+          <div class="wizrow"><label>Client portal</label><div class="curlbox">${location.origin}/portal.html</div></div>
+          <div class="wizactions"><button class="btn primary" id="obNext4">Continue</button></div>
+        </div>`;
+    }
+  } else if (S.step === 5) {
+    if (!S.testDone) {
+      card = head("Go live", "Send a first test alert to confirm the pipeline works end-to-end. It creates a real governed incident for this client — assessed by the engine, held for a human to approve, and queued. You can decline it afterward.") + `
+        <div class="wizcard"><div class="wizdone">
+          <div style="font-size:15px;color:var(--ink);margin-bottom:10px">Everything's set up for <b>${esc(S.name)}</b>.</div>
+          <div class="wizactions" style="justify-content:center"><button class="btn primary" id="obTest">⚡ Send a test alert</button><span class="wizmsg" id="obMsg"></span></div>
+        </div></div>`;
+    } else {
+      card = head("Go live", "The pipeline is live.") + `
+        <div class="wizcard"><div class="wizdone">
+          <div class="big">✓ Pipeline live</div>
+          <div class="wizorient" style="text-align:center;margin:0 auto 4px">A test incident was ingested, governed, and queued for <b>${esc(S.name)}</b>. The SOC is now receiving this client's alerts.</div>
+          <div class="wizactions" style="justify-content:center;margin-top:16px"><button class="btn primary" id="obGoQueue">Open ${esc(S.name)}'s queue</button><button class="btn" id="obFinish">Finish</button></div>
+        </div></div>`;
+    }
+  }
+  el.innerHTML = `<div class="wiz">${card}</div>`;
+  wireOnboard();
+}
+
+function wireOnboard() {
+  const S = onboardState;
+  const msg = $("#obMsg");
+  const fail = (t) => { if (msg) { msg.textContent = t; msg.className = "wizmsg bad"; } };
+  const busy = (t) => { if (msg) { msg.textContent = t; msg.className = "wizmsg"; } };
+  const cancel = $("#obCancel"); if (cancel) cancel.onclick = () => { onboardState = null; refresh(); };
+
+  if (S.step === 1) {
+    const name = $("#obName"), slug = $("#obSlug");
+    if (name) { name.focus(); name.oninput = () => { if (!slug.dataset.touched) slug.value = slugify(name.value); }; }
+    if (slug) slug.oninput = () => { slug.dataset.touched = "1"; };
+    const c = $("#obCreate");
+    if (c) c.onclick = async () => {
+      const nm = name.value.trim(), sl = slugify(slug.value || name.value);
+      if (!nm) return fail("enter a client name");
+      if (!sl) return fail("enter a valid slug (letters/numbers)");
+      busy("Creating…"); c.disabled = true;
+      const r = await api("POST", "/api/institutions", { name: nm, slug: sl });
+      if (r.status >= 400) { c.disabled = false; return fail((r.body && r.body.error) || `error ${r.status}`); }
+      const inst = r.body.institution;
+      if (!inst.ingestToken) { // slug already existed → no new token issued; don't advance into a broken step 2
+        c.disabled = false;
+        return fail(`"${inst.slug}" already exists — pick a different slug (an existing client's ingest token can't be re-shown).`);
+      }
+      S.slug = inst.slug; S.name = inst.name; S.ingestToken = inst.ingestToken; S.step = 2;
+      renderOnboard(false);
+    };
+  } else if (S.step === 2) {
+    wireCopy("obCopyTok", S.ingestToken || "");
+    const url = `${location.origin}/api/institutions/${S.slug}/ingest`;
+    wireCopy("obCopyCurl", `curl -X POST ${url} \\\n  -H "x-veriark-ingest-token: ${S.ingestToken}" \\\n  -H "content-type: application/json" \\\n  -d '{"id":"alert-1","severity":"high","description":"...","host":"..."}'`);
+    const n = $("#obNext2"); if (n) n.onclick = () => { S.step = 3; renderOnboard(false); };
+  } else if (S.step === 3) {
+    const skip = $("#obSkipEng"); if (skip) skip.onclick = () => { S.step = 4; renderOnboard(false); };
+    const save = $("#obSaveEng");
+    if (save) save.onclick = async () => {
+      const bodyReq = {};
+      const res = $("#obResidency").value.trim(); if (res) bodyReq.dataResidency = res;
+      const dpa = $("#obDpa").value.trim(); if (dpa) bodyReq.dpaVersion = dpa;
+      const ret = $("#obRetention").value.trim();
+      if (ret) { const n = Number(ret); if (!Number.isInteger(n) || n < 7 || n > 3650) return fail("retention must be an integer 7–3650 days"); bodyReq.retentionDays = n; }
+      const w = {};
+      for (const s of ["critical", "high", "medium", "low"]) { const raw = $(`#obSla-${s}`).value.trim(); if (raw === "") continue; const n = Number(raw); if (!Number.isInteger(n) || n < 1 || n > 10080) return fail(`${s} SLA must be an integer 1–10080 minutes`); w[s] = n; }
+      if (Object.keys(w).length) bodyReq.slaWindows = w;
+      const hook = $("#obWebhook").value.trim(); if (hook) bodyReq.alertWebhookUrl = hook;
+      busy("Saving…"); save.disabled = true;
+      const r = await api("POST", `/api/institutions/${encodeURIComponent(S.slug)}/engagement`, bodyReq);
+      if (r.status >= 400) { save.disabled = false; return fail((r.body && r.body.error) || `error ${r.status}`); }
+      S.step = 4; renderOnboard(false);
+    };
+  } else if (S.step === 4) {
+    if (!S.clientUser) {
+      const skip = $("#obSkipUser"); if (skip) skip.onclick = () => { S.step = 5; renderOnboard(false); };
+      const cu = $("#obCreateUser");
+      if (cu) cu.onclick = async () => {
+        const dn = $("#obCName").value.trim(), un = $("#obCUser").value.trim();
+        if (!dn || !un) return fail("enter the contact name and a username");
+        busy("Creating login…"); cu.disabled = true;
+        const r = await api("POST", `/api/institutions/${encodeURIComponent(S.slug)}/clients`, { username: un, displayName: dn });
+        if (r.status >= 400) { cu.disabled = false; return fail((r.body && r.body.error) || `error ${r.status}`); }
+        S.clientUser = { username: r.body.client.username, displayName: r.body.client.displayName, tempPassword: r.body.tempPassword };
+        renderOnboard(false);
+      };
+    } else {
+      wireCopy("obCopyPw", S.clientUser.tempPassword);
+      const n = $("#obNext4"); if (n) n.onclick = () => { S.step = 5; renderOnboard(false); };
+    }
+  } else if (S.step === 5) {
+    if (!S.testDone) {
+      const t = $("#obTest");
+      if (t) t.onclick = async () => {
+        busy("Sending…"); t.disabled = true;
+        try {
+          const sample = { id: `onboard-test-${Date.now()}`, severity: "high", description: "Onboarding test alert — safe to decline after review", host: "TEST-HOST-01", rule_name: "Veriark onboarding self-test", sources: ["onboarding wizard"] };
+          const res = await fetch(`/api/institutions/${encodeURIComponent(S.slug)}/ingest`, { method: "POST", headers: { "content-type": "application/json", "x-veriark-ingest-token": S.ingestToken }, body: JSON.stringify(sample) });
+          if (!res.ok) { const b = await res.json().catch(() => ({})); t.disabled = false; return fail(b.error || `ingest failed (HTTP ${res.status})`); }
+          S.testDone = true; renderOnboard(false);
+        } catch (e) { t.disabled = false; fail("could not reach the ingest endpoint"); }
+      };
+    } else {
+      const go = $("#obGoQueue");
+      if (go) go.onclick = async () => { const slug = S.slug; onboardState = null; await loadInstitutions(slug); selected = null; metricsOpen = false; await refresh(); };
+      const fin = $("#obFinish");
+      if (fin) fin.onclick = async () => { onboardState = null; await loadInstitutions("__all__"); await refresh(); };
+    }
   }
 }
 

@@ -26,6 +26,21 @@ export function newSessionToken() {
   const token = randomBytes(32).toString("hex"); // 256-bit
   return { token, hash: sessionTokenHash(token) };
 }
+
+// A human-transcribable ONE-TIME password for a brand-new client login, revealed once at onboarding
+// so a lead can hand it to the client. 16 Crockford-base32 chars (~78 bits), grouped for legibility,
+// no ambiguous glyphs (0/O/1/I/L/U). It is a real password — hashed with scrypt like any other — not a
+// session token. (A client-side password-reset flow is a separate, not-yet-built capability.)
+const CROCKFORD = "23456789ABCDEFGHJKMNPQRSTVWXYZ"; // 30 unambiguous chars
+export function genTempPassword() {
+  const bytes = randomBytes(16);
+  let out = "";
+  for (let i = 0; i < 16; i++) {
+    if (i > 0 && i % 4 === 0) out += "-";
+    out += CROCKFORD[bytes[i] % CROCKFORD.length];
+  }
+  return out; // e.g. "7K3M-9QWA-RT4N-8PH2"
+}
 export const sessionTokenHash = (t) => createHash("sha256").update(t).digest("hex");
 
 // Earned-autonomy ladder. A role's rank must meet the authority a severity demands to approve alone.

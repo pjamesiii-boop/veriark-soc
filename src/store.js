@@ -386,6 +386,19 @@ export class IncidentStore {
       [institutionId, username, displayName, passwordHash, passwordSalt]);
     return r.rows[0];
   }
+
+  // Atomic "create only if the username is free" — returns the new row, or null if the username already
+  // exists. The UNIQUE(username) constraint is the arbiter, so there is NO check-then-insert race: a
+  // concurrent duplicate gets null (not someone else's row with a password we never actually set).
+  async createClientUserIfAbsent({ institutionId, username, displayName, passwordHash, passwordSalt }) {
+    const r = await this.db.query(
+      `INSERT INTO client_users (institution_id, username, display_name, password_hash, password_salt)
+       VALUES ($1,$2,$3,$4,$5)
+       ON CONFLICT (username) DO NOTHING
+       RETURNING id, institution_id, username, display_name`,
+      [institutionId, username, displayName, passwordHash, passwordSalt]);
+    return r.rows[0] ?? null;
+  }
   async getClientUserByUsername(username) {
     return (await this.db.query("SELECT * FROM client_users WHERE username = $1", [username])).rows[0] ?? null;
   }

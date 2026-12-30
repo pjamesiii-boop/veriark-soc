@@ -127,6 +127,35 @@
   .slai input{width:92px;background:#0f1a2e;border:1px solid var(--line2);color:var(--ink);border-radius:8px;padding:8px 10px;font-size:14px;font-variant-numeric:tabular-nums}
   .slai.alertwide{flex:1 1 440px} .slai.alertwide input{width:100%;font-variant-numeric:normal;font-family:inherit}
   .slahint code{background:#0f1a2e;border:1px solid var(--line2);border-radius:5px;padding:1px 5px;font-size:11px}
+  /* Onboarding wizard */
+  .wiz{max-width:720px}
+  .wizhead{display:flex;align-items:baseline;justify-content:space-between;gap:12px;margin-bottom:4px}
+  .wizhead h3{margin:0;font-size:20px;color:var(--ink)}
+  .wizstep{font-size:12px;color:var(--faint);font-variant-numeric:tabular-nums}
+  .wizorient{color:var(--muted);font-size:13px;line-height:1.5;margin:6px 0 18px;max-width:62ch}
+  .wizprog{display:flex;gap:6px;margin-bottom:20px}
+  .wizprog i{height:4px;flex:1;border-radius:999px;background:var(--line2)}
+  .wizprog i.done{background:var(--greenink)} .wizprog i.now{background:var(--orange)}
+  .wizcard{background:var(--panel);border:1px solid var(--line);border-radius:var(--r-lg);padding:20px 22px}
+  .wizrow{display:flex;flex-direction:column;gap:6px;margin-bottom:16px}
+  .wizrow label{font-size:12px;color:var(--muted);font-weight:500}
+  .wizrow input{background:#0f1a2e;border:1px solid var(--line2);color:var(--ink);border-radius:8px;padding:10px 12px;font-size:14px;width:100%}
+  .wizrow input:focus-visible{outline:2px solid var(--blue);outline-offset:1px}
+  .wizrow .hint{font-size:11.5px;color:var(--faint);line-height:1.4}
+  .wizgrid{display:flex;flex-wrap:wrap;gap:12px}
+  .wizgrid .wizrow{flex:1 1 150px;margin-bottom:0}
+  .wizactions{display:flex;align-items:center;gap:12px;margin-top:20px;flex-wrap:wrap}
+  .wizmsg{font-size:12.5px;color:var(--muted)} .wizmsg.bad{color:#ffb3bd}
+  /* reveal-once secret */
+  .secret{background:rgba(255,122,24,.08);border:1px solid rgba(255,122,24,.35);border-radius:10px;padding:14px 16px;margin-bottom:16px}
+  .secret .slabel{display:block;font-size:11px;letter-spacing:.04em;text-transform:uppercase;color:var(--amber);font-weight:700;margin-bottom:6px}
+  .secret .sval{display:flex;align-items:center;gap:10px}
+  .secret code{font-family:ui-monospace,Menlo,monospace;font-size:14px;color:var(--ink);background:#0b1526;border:1px solid var(--line2);border-radius:6px;padding:8px 12px;flex:1;overflow-x:auto;white-space:nowrap}
+  .secret .warn{display:block;margin-top:8px;font-size:11.5px;color:var(--amber)}
+  .copybtn{flex:none}
+  .wizdone{text-align:center;padding:12px 0}
+  .wizdone .big{font-size:22px;color:var(--greenink);font-weight:700;margin-bottom:6px}
+  .curlbox{background:#0b1526;border:1px solid var(--line2);border-radius:8px;padding:12px 14px;font-family:ui-monospace,Menlo,monospace;font-size:12px;color:var(--muted);white-space:pre-wrap;word-break:break-all;line-height:1.5;margin-bottom:8px}
   .alertline{display:flex;flex-wrap:wrap;gap:6px 14px;margin-top:8px;font-size:12.5px;color:var(--muted)}
   .alertline .ok{color:var(--greenink)} .alertline .bad{color:#ffb3bd} .alertline .skip{color:var(--faint)}
   .slai input:focus-visible{outline:2px solid var(--blue);outline-offset:1px}
@@ -176,6 +205,7 @@
       <span id="whoRole" class="rolechip"></span>
       <button class="btn ghost" id="logout">Sign out</button>
     </div>
+    <button class="btn" id="onboardBtn" hidden>＋ Onboard client</button>
     <button class="btn" id="metricsBtn">📊 Metrics</button>
     <button class="btn primary" id="simulate">⚡ Simulate incoming alert</button>
   </header>

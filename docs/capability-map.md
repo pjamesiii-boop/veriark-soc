@@ -3,8 +3,14 @@
 **Purpose.** This is the single held map of everything the Veriark managed-SOC app must be able to
 do to deliver best-in-class MSSP service — measured against the 2026 MDR/MSSP frontier
 (SIEM · XDR · SOAR · ITDR · CTEM/ASM · agentic SOC · post-quantum crypto-agility) **and** against
-the governance-over-execution moat that is Veriark's differentiation (every consequential action
-gated, provable, anchored, separation-of-duties).
+the governance-over-execution **wedge** that is Veriark's differentiation-in-progress (every
+consequential action gated, provable, anchored, separation-of-duties).
+
+**Honesty note (earned vs asserted):** the governed spine (B1–B5) is a *demonstrated, prod-verified
+wedge today* — not yet a moat. A moat would require the frontier rows (B6–B7, E3–E5) that are marked
+⛔ **because they are unbuilt, not because they are proven and hidden.** Do not describe this product
+as having a governance "moat" until those ship; a single governed layer is a wedge a competitor can
+copy, not a moat. The sequence below is the path from wedge → defensible position.
 
 **How this map is used.** The map names what is next. I (the AI co-lead) hold it and build down it
 in sequence to completion — I do **not** hand back a menu or ask "what's next." The founder redirects
@@ -51,7 +57,7 @@ _Last graded: 2026-12-30, at commit after per-engagement SLA windows (`7278685`)
 | C3 | SLA clock + compliance metrics (honest denominator) | ✅ | `sla.js`, `GET /api/metrics` |
 | C4 | Per-engagement contracted SLA windows | ✅ | migration 009, lead editor (just shipped) |
 | C5 | Incident & SLA-breach alerting / notification (operators + per-engagement client) | ✅ | `notify.js`, `alerts` table (010), `fireAlerts` + advisory-locked SLA sweep, SSRF-guarded webhooks, lead editor + per-incident Notifications line |
-| C6 | Client onboarding UI (institution + first user + engagement, no CLI) | 🟡 | ← **NEXT.** `bin/create-client.js` / `create-operator.js` only; no UI |
+| C6 | Client onboarding UI (institution + first user + engagement, no CLI) | ✅ | lead-only 5-step wizard: create tenant → reveal-once ingest token → engagement terms → client login (one-time password) → send-a-test-alert go-live; `POST /:slug/clients`, server-validated slug |
 | C7 | Operator action audit (complete, reviewable) | 🟡 | `access_log` + access-log route exist; coverage partial |
 | C8 | RBAC depth (roles, scoping, least privilege UI) | 🟡 | junior/senior/lead + severity ladder; no custom roles/scopes |
 | C9 | Ticketing / escalation / on-call & shift coverage | ⛔ | no escalation or coverage model |
@@ -83,8 +89,8 @@ _Last graded: 2026-12-30, at commit after per-engagement SLA windows (`7278685`)
 
 **Tier 1 — Operability (can't run the service without these):**
 1. ~~C5 Incident & SLA-breach alerting~~ ✅ shipped 2026-12-30
-2. **C6 Client onboarding UI** ← next
-3. C7 Operator action audit completeness
+2. ~~C6 Client onboarding UI~~ ✅ shipped 2026-12-30
+3. **C7 Operator action audit completeness** ← next
 
 **Tier 2 — SOC depth (makes the service substantive):**
 4. A5 Threat-intel enrichment

@@ -9,6 +9,7 @@ import { Db } from "../src/db.js";
 import { IncidentStore } from "../src/store.js";
 import { normalize } from "../src/normalize.js";
 import { validSlaWindows } from "../src/sla.js";
+import { genTempPassword, hashPassword, verifyPassword } from "../src/auth.js";
 import { TRUST_FLOOR } from "../src/trust-floor.js";
 
 const CONN = process.env.VERIARK_SOC_TEST_DB5 || "postgres:///veriark_soc_test5";
@@ -178,6 +179,31 @@ test("per-engagement SLA windows: contracted window baked into sla_due_at at ing
   assert.ok(validSlaWindows({ high: [5] }).error, "rejects array (no [5]→5 coercion)");
   assert.ok(validSlaWindows({ low: "500" }).error, "rejects numeric string (no \"500\"→500 coercion)");
   assert.ok(validSlaWindows({ medium: 5.5 }).error, "rejects non-integer minutes");
+});
+
+test("onboarding credential: genTempPassword is unambiguous + unique, and the created client login verifies", async () => {
+  const p = genTempPassword();
+  assert.match(p, /^([2-9ABCDEFGHJKMNPQRSTVWXYZ]{4}-){3}[2-9ABCDEFGHJKMNPQRSTVWXYZ]{4}$/, "4 groups of 4 unambiguous chars (no 0/O/1/I/L/U)");
+  const many = new Set(Array.from({ length: 200 }, () => genTempPassword()));
+  assert.equal(many.size, 200, "no collisions across 200 generated passwords");
+
+  const inst = await store.createInstitution({ name: "OnboardCo", slug: "onboardco" });
+  const temp = genTempPassword();
+  const { salt, hash } = await hashPassword(temp);
+  const cu = await store.createClientUser({ institutionId: inst.id, username: "ciso@onboardco.com", displayName: "CISO", passwordHash: hash, passwordSalt: salt });
+  assert.equal(cu.username, "ciso@onboardco.com");
+  const back = await store.getClientUserByUsername("ciso@onboardco.com");
+  assert.ok(back, "created login is found (the route's duplicate-refusal basis)");
+  assert.ok(await verifyPassword(temp, back.password_salt, back.password_hash), "the generated one-time password actually authenticates");
+  assert.ok(!(await verifyPassword("WRONG-PASS-WORD-XXXX", back.password_salt, back.password_hash)), "a wrong password is rejected");
+
+  // Atomic create-if-absent: a duplicate username returns null (never another user's row), and the
+  // original password is untouched — so the onboarding route can't hand out a temp password that won't work.
+  const dup = await store.createClientUserIfAbsent({ institutionId: inst.id, username: "ciso@onboardco.com", displayName: "Impostor", passwordHash: "x", passwordSalt: "y" });
+  assert.equal(dup, null, "duplicate username → null (refused atomically)");
+  const still = await store.getClientUserByUsername("ciso@onboardco.com");
+  assert.ok(await verifyPassword(temp, still.password_salt, still.password_hash), "original password is unchanged by the refused duplicate");
+  assert.equal(still.display_name, "CISO", "display name not overwritten by the refused duplicate");
 });
 
 test("trust floor is a versioned artifact carrying the honesty refusals", () => {

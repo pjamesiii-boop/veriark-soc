@@ -23,7 +23,7 @@ import { normalize as normalizeAlert } from "./normalize.js";
 import { Notifier, alertPayload, webhookBlockedReason } from "./notify.js";
 import { buildReport, renderReportHTML } from "./report.js";
 import { TRUST_FLOOR } from "./trust-floor.js";
-import { hashPassword, verifyPassword, newSessionToken, sessionTokenHash, canApprove, minRoleFor, canQA, MAX_PASSWORD_LEN } from "./auth.js";
+import { hashPassword, verifyPassword, newSessionToken, sessionTokenHash, canApprove, minRoleFor, canQA, genTempPassword, MAX_PASSWORD_LEN } from "./auth.js";
 
 const __dir = dirname(fileURLToPath(import.meta.url));
 const PUB = join(__dir, "..", "public");
@@ -401,9 +401,42 @@ const server = http.createServer(async (req, res) => {
       if (req.method === "POST") {
         if (analyst.role !== "lead") return sendJSON(res, 403, { error: "only a lead can add a client institution" });
         const b = await body(req);
-        if (!b.name || !b.slug) return sendJSON(res, 400, { error: "name and slug required" });
-        return sendJSON(res, 200, { institution: await store.createInstitution({ name: b.name, slug: b.slug, raptorTenant: b.raptorTenant ?? null }) });
+        const nm = String(b.name ?? "").trim().slice(0, 200);
+        const slug = String(b.slug ?? "").trim().toLowerCase();
+        if (!nm) return sendJSON(res, 400, { error: "name is required" });
+        // Slug is server-validated, not just client-slugified: it lands in the ingest URL + route paths,
+        // so it must be lowercase alnum + single dashes, 2–60 chars (no slashes/spaces/unicode).
+        if (!/^[a-z0-9][a-z0-9-]{0,58}[a-z0-9]$/.test(slug)) {
+          return sendJSON(res, 400, { error: "slug must be 2–60 chars: lowercase letters, numbers, and single dashes" });
+        }
+        return sendJSON(res, 200, { institution: await store.createInstitution({ name: nm, slug, raptorTenant: b.raptorTenant ?? null }) });
       }
+    }
+
+    // Create the first (or an additional) CLIENT PORTAL login for an institution, during onboarding.
+    // Lead-only. The server GENERATES a one-time password and returns it ONCE (never stored in plaintext,
+    // never retrievable again) — the lead hands it to the client. A duplicate username is refused rather
+    // than silently updated, so we never show a temp password that wouldn't actually work.
+    m = p.match(/^\/api\/institutions\/([^/]+)\/clients$/);
+    if (req.method === "POST" && m) {
+      if (analyst.role !== "lead") return sendJSON(res, 403, { error: "only a lead can create a client login" });
+      const inst = await store.getInstitutionBySlug(m[1]);
+      if (!inst) return sendJSON(res, 404, { error: `unknown institution "${m[1]}"` });
+      const b = await body(req);
+      const username = String(b.username ?? "").trim().slice(0, 128);
+      const displayName = String(b.displayName ?? "").trim().slice(0, 128);
+      if (!username || !displayName) return sendJSON(res, 400, { error: "username and displayName are required" });
+      const tempPassword = genTempPassword();
+      const { salt, hash } = await hashPassword(tempPassword);
+      // Atomic create-if-absent: the UNIQUE(username) constraint is the arbiter, so we never return a temp
+      // password for a login we didn't actually create (no check-then-insert race).
+      const client = await store.createClientUserIfAbsent({ institutionId: inst.id, username, displayName, passwordHash: hash, passwordSalt: salt });
+      if (!client) return sendJSON(res, 409, { error: `a client login already exists for "${username}"` });
+      await store.logAccess({ institutionId: inst.id, actorKind: "analyst", actor: analyst.username, action: "client_user_created", detail: `login for ${username}` }).catch(() => {});
+      await gov.ingestEvents("veriark-soc", randomUUID(), [
+        { event_type: "client_user_created", event_payload: { actor: analyst.username, institution: inst.slug, username }, idempotency_key: `clientuser:${client.id}` },
+      ]).catch(() => {});
+      return sendJSON(res, 201, { client: { username: client.username, displayName: client.display_name }, tempPassword });
     }
 
     if (p === "/api/analysts") {
