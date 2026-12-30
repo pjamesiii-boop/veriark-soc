@@ -60,6 +60,24 @@ export class Db {
     return ran;
   }
 
+  // withAdvisoryLock runs fn while holding a session-level advisory lock on `key`, on a DEDICATED
+  // pooled connection — the acquire AND release happen on the SAME backend. This matters: a session
+  // advisory lock is owned by the connection that took it, so releasing it via this.query() (a random
+  // pooled connection) would FAIL and leak the lock until that backend closed — after which the sweep
+  // could never re-acquire. Non-blocking: if the lock is already held (another tick/instance), fn does
+  // NOT run and this returns { ran: false }. Serializes periodic sweeps across ticks and app instances.
+  async withAdvisoryLock(key, fn) {
+    const client = await this.pool.connect();
+    try {
+      const got = (await client.query("SELECT pg_try_advisory_lock(hashtextextended($1, 0)) AS ok", [key])).rows[0]?.ok;
+      if (!got) return { ran: false };
+      try { return { ran: true, result: await fn() }; }
+      finally { await client.query("SELECT pg_advisory_unlock(hashtextextended($1, 0))", [key]).catch(() => {}); }
+    } finally {
+      client.release();
+    }
+  }
+
   // withInstitution runs fn inside a tx with the RLS scope GUC set to institutionId (set_config,
   // local to the tx, injection-safe). Under a NON-BYPASSING role this binds the incidents RLS policy
   // to this tenant; under a superuser/owner connection RLS is bypassed and the explicit institution_id

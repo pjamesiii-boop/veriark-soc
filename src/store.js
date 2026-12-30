@@ -418,9 +418,11 @@ export class IncidentStore {
 
   // ---- Phase 6: engagement / DPA terms, access logging, retention ----
 
-  async setEngagement(slug, { dataResidency, accessScope, retentionDays, dpaVersion, slaWindows } = {}) {
+  async setEngagement(slug, { dataResidency, accessScope, retentionDays, dpaVersion, slaWindows, alertWebhookUrl } = {}) {
     const setSla = slaWindows !== undefined;                    // explicitly provided (an object to set, or null to clear→defaults)
     const slaJson = setSla && slaWindows ? JSON.stringify(slaWindows) : null;
+    const setAlert = alertWebhookUrl !== undefined;            // provided (a URL to set, or null/"" to clear→operator-only)
+    const alertUrl = setAlert && alertWebhookUrl ? String(alertWebhookUrl) : null;
     const r = await this.db.query(
       `UPDATE institutions SET
          data_residency = COALESCE($2, data_residency),
@@ -428,17 +430,66 @@ export class IncidentStore {
          retention_days = COALESCE($4, retention_days),
          dpa_version    = COALESCE($5, dpa_version),
          dpa_accepted_at = CASE WHEN $5 IS NOT NULL AND $5 IS DISTINCT FROM dpa_version THEN now() ELSE dpa_accepted_at END,
-         sla_windows    = CASE WHEN $6 THEN $7::jsonb ELSE sla_windows END
+         sla_windows    = CASE WHEN $6 THEN $7::jsonb ELSE sla_windows END,
+         alert_webhook_url = CASE WHEN $8 THEN $9 ELSE alert_webhook_url END
        WHERE slug = $1
-       RETURNING id, name, slug, data_residency, access_scope, retention_days, dpa_version, dpa_accepted_at, sla_windows`,
-      [slug, dataResidency ?? null, accessScope ?? null, retentionDays ?? null, dpaVersion ?? null, setSla, slaJson]);
+       RETURNING id, name, slug, data_residency, access_scope, retention_days, dpa_version, dpa_accepted_at, sla_windows, alert_webhook_url`,
+      [slug, dataResidency ?? null, accessScope ?? null, retentionDays ?? null, dpaVersion ?? null, setSla, slaJson, setAlert, alertUrl]);
     return r.rows[0] ?? null;
   }
 
   async getEngagement(institutionId) {
     return (await this.db.query(
-      `SELECT name, slug, data_residency, access_scope, retention_days, dpa_version, dpa_accepted_at, sla_windows
+      `SELECT name, slug, data_residency, access_scope, retention_days, dpa_version, dpa_accepted_at, sla_windows, alert_webhook_url
          FROM institutions WHERE id = $1`, [institutionId])).rows[0] ?? null;
+  }
+
+  // ---- alerting ----
+
+  // recordAlert writes one delivery outcome, deduped on (incident, trigger, channel). Returns the new
+  // row, or null if an alert for that incident/trigger/channel already exists (so a sweep that runs
+  // every minute fires a breach alert exactly once). Use the null return to decide whether to SEND.
+  async recordAlert({ institutionId, incidentId, trigger, channel, status, detail = null }) {
+    // First record wins; a prior 'failed' is CORRECTED on a successful retry (the ledger must not keep
+    // saying 'failed' after we got through). A 'sent'/'skipped' row is final — the WHERE blocks re-write,
+    // so this returns null (caller reads null as "already finalized, nothing to log").
+    const r = await this.db.query(
+      `INSERT INTO alerts (institution_id, incident_id, trigger, channel, status, detail)
+       VALUES ($1,$2,$3,$4,$5,$6)
+       ON CONFLICT (incident_id, trigger, channel) DO UPDATE
+         SET status = EXCLUDED.status, detail = EXCLUDED.detail, created_at = now()
+         WHERE alerts.status = 'failed'
+       RETURNING *`,
+      [institutionId, incidentId, trigger, channel, status, detail]);
+    return r.rows[0] ?? null;
+  }
+
+  // Which (incident, trigger, channel) alerts have already fired? Used to pre-filter the SLA sweep so a
+  // failed send can be RETRIED next sweep (we only skip a trigger once it is recorded 'sent'/'skipped').
+  async firedAlertKeys(incidentId) {
+    const rows = (await this.db.query(
+      `SELECT trigger, channel, status FROM alerts WHERE incident_id = $1`, [incidentId])).rows;
+    return new Set(rows.filter((r) => r.status !== "failed").map((r) => `${r.trigger}:${r.channel}`));
+  }
+
+  async alertsForIncident(institutionId, incidentId) {
+    return (await this.db.query(
+      `SELECT a.trigger, a.channel, a.status, a.detail, a.created_at
+         FROM alerts a JOIN incidents i ON i.id = a.incident_id
+        WHERE a.institution_id = $1 AND a.incident_id = $2
+        ORDER BY a.created_at ASC`, [institutionId, incidentId])).rows;
+  }
+
+  // Open incidents (clock still running) that have an SLA deadline — the SLA sweep's working set. Carries
+  // the institution's alert webhook so the sweep can notify the client channel without a second query.
+  // Cross-tenant maintenance read (operator scope); sweeps run with the GUC unset (fail-open).
+  async openIncidentsForSweep() {
+    return (await this.db.query(
+      `SELECT i.id, i.institution_id, i.ref, i.severity, i.summary, i.target, i.status,
+              i.detected_at, i.sla_due_at, i.approval, i.updated_at,
+              inst.name AS institution_name, inst.alert_webhook_url
+         FROM incidents i JOIN institutions inst ON inst.id = i.institution_id
+        WHERE i.status IN ('ingesting','held','approving') AND i.sla_due_at IS NOT NULL`)).rows;
   }
 
   async logAccess({ institutionId, actorKind, actor, incidentId = null, action, detail = null }) {

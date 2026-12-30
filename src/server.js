@@ -20,6 +20,7 @@ import { Db } from "./db.js";
 import { IncidentStore } from "./store.js";
 import { slaState, SLA_MINUTES, validSlaWindows } from "./sla.js";
 import { normalize as normalizeAlert } from "./normalize.js";
+import { Notifier, alertPayload, webhookBlockedReason } from "./notify.js";
 import { buildReport, renderReportHTML } from "./report.js";
 import { TRUST_FLOOR } from "./trust-floor.js";
 import { hashPassword, verifyPassword, newSessionToken, sessionTokenHash, canApprove, minRoleFor, canQA, MAX_PASSWORD_LEN } from "./auth.js";
@@ -46,6 +47,69 @@ const eng = new SOCEngine({ gov, sensor: new MockSensor(), ledgerEnabled: live, 
 
 const db = new Db();
 const store = new IncidentStore(db);
+
+// ---- alerting ----
+const notifier = new Notifier();
+const operatorWebhook = process.env.SOC_OPERATOR_ALERT_WEBHOOK || "";       // Veriark team channel (ntfy/Slack/custom)
+const publicUrl = (process.env.SOC_PUBLIC_URL || "").replace(/\/+$/, "");    // for actionable links in alerts
+const alertLink = (channel) => publicUrl ? (channel === "client" ? `${publicUrl}/portal.html` : `${publicUrl}/`) : null;
+
+// fireAlerts sends one trigger's alerts for an incident across the operator channel (always, if
+// configured) and the client channel (if the engagement set a webhook). Each send is deduped +
+// recorded in the alerts ledger and mirrored to the access log. Never throws — alerting must not
+// break the request or the sweep. `inst` carries { id, name, alert_webhook_url }.
+async function fireAlerts(inst, row, trigger) {
+  // Pre-check what already fired so a repeating sweep never re-POSTs a trigger that already succeeded
+  // (or was skipped for no webhook). A prior 'failed' is NOT in this set, so transient failures retry.
+  let fired;
+  try { fired = await store.firedAlertKeys(row.id); } catch { fired = new Set(); }
+  const channels = [
+    { channel: "operator", url: operatorWebhook },
+    { channel: "client", url: inst.alert_webhook_url || "" },
+  ];
+  for (const { channel, url } of channels) {
+    if (fired.has(`${trigger}:${channel}`)) continue; // already sent/skipped — don't re-send
+    try {
+      let status, detail;
+      if (!url) { status = "skipped"; detail = `no ${channel} webhook configured`; }
+      else {
+        const res = await notifier.post(url, alertPayload({ trigger, channel, row, institutionName: inst.name, link: alertLink(channel) }));
+        status = res.ok ? "sent" : "failed";
+        detail = res.detail;
+      }
+      const recorded = await store.recordAlert({ institutionId: inst.id, incidentId: row.id, trigger, channel, status, detail });
+      if (recorded) {
+        await store.logAccess({ institutionId: inst.id, actorKind: "system", actor: "alerting", incidentId: row.id, action: "alert", detail: `${trigger}/${channel}: ${status}` }).catch(() => {});
+      }
+    } catch (e) {
+      console.warn(`[alerting] ${trigger}/${channel} for ${row.ref} failed:`, e.message);
+    }
+  }
+}
+
+// SLA sweep — the proactive half of alerting. Every tick, find open incidents whose clock has entered
+// due-soon or breached and alert ONCE per transition (dedup lives in the alerts ledger). Advisory-locked
+// so overlapping ticks / multiple app instances never double-send. Kill-switch: SOC_SLA_SWEEP=off.
+const SLA_SWEEP_LOCK = "veriark:sla_sweep";
+async function runSlaSweep() {
+  if (process.env.SOC_SLA_SWEEP === "off") return;
+  // Dedicated-connection advisory lock: serializes sweeps across overlapping ticks and app instances,
+  // and (critically) acquires + releases on the SAME backend so the lock can never leak. Skips if held.
+  await db.withAdvisoryLock(SLA_SWEEP_LOCK, async () => {
+    try {
+      const rows = await store.openIncidentsForSweep();
+      const now = new Date();
+      for (const r of rows) {
+        const state = slaState(r, now); // open | due_soon | breached | met | closed
+        if (state !== "due_soon" && state !== "breached") continue;
+        const trigger = state === "breached" ? "sla_breached" : "sla_due_soon";
+        await fireAlerts({ id: r.institution_id, name: r.institution_name, alert_webhook_url: r.alert_webhook_url }, r, trigger);
+      }
+    } catch (e) {
+      console.warn("[sla-sweep] failed:", e.message);
+    }
+  });
+}
 
 const SCENARIOS = [
   { summary: "C2 beacon from a finance workstation to a known-bad host", target: "WS-FIN-07", severity: "critical", rule: "C2 beacon to 185.220.x.x", sources: ["EDR detection #4471", "threat-intel: 185.220.x.x (C2)"] },
@@ -96,7 +160,11 @@ async function createGovernedIncident(inst, canonical) {
     const incident = { id: row.ref, summary: row.summary, target: row.target, severity: row.severity, rule: row.rule, detectedAt: toIso(row.detected_at), sources: row.sources ?? [] };
     const state = await eng.handle(incident, { execId });
     const updated = await store.applyDecision(inst.id, row.id, state);
-    return { row: updated ?? (await store.get(inst.id, row.id)), created: true };
+    const finalRow = updated ?? (await store.get(inst.id, row.id));
+    // Alert when a new incident needs a human — i.e. governance HELD it for approval. Fire-and-forget:
+    // webhook round-trips must not add latency to ingest. fireAlerts never throws and records its own outcome.
+    if (finalRow && finalRow.status === "held") void fireAlerts(inst, finalRow, "new_incident");
+    return { row: finalRow, created: true };
   } catch (e) {
     await store.setStatus(inst.id, row.id, "failed").catch(() => {});
     throw e;
@@ -187,7 +255,7 @@ const server = http.createServer(async (req, res) => {
   try {
     // ---- public: config ----
     if (req.method === "GET" && p === "/api/config") {
-      return sendJSON(res, 200, { live, baseUrl: live ? baseUrl : null, operation: operation || "soc.contain" });
+      return sendJSON(res, 200, { live, baseUrl: live ? baseUrl : null, operation: operation || "soc.contain", operatorAlertConfigured: Boolean(operatorWebhook) });
     }
     // ---- public: the published trust floor (guarantees, human-gates, data handling, what we will NOT do) ----
     if (req.method === "GET" && p === "/api/trust-floor") return sendJSON(res, 200, { trustFloor: TRUST_FLOOR });
@@ -379,9 +447,26 @@ const server = http.createServer(async (req, res) => {
           if (v.error) return sendJSON(res, 400, { error: v.error });
           slaWindows = v.windows;
         }
-        const updated = await store.setEngagement(m[1], { dataResidency: b.dataResidency, accessScope: b.accessScope, retentionDays: b.retentionDays, dpaVersion: b.dpaVersion, slaWindows });
+        // Client alert webhook (optional). Empty/null clears it (operator channel still fires). Must be a
+        // real http(s) URL — we POST incident notifications to it, so a bad value would silently never deliver.
+        let alertWebhookUrl; // undefined → unchanged; "" / null → clear; string → set
+        if (b.alertWebhookUrl !== undefined) {
+          const raw = b.alertWebhookUrl;
+          if (raw === null || raw === "") alertWebhookUrl = null;
+          else if (typeof raw !== "string" || raw.length > 2048) return sendJSON(res, 400, { error: "alertWebhookUrl must be a URL under 2048 chars" });
+          else {
+            let u; try { u = new URL(raw); } catch { return sendJSON(res, 400, { error: "alertWebhookUrl must be a valid URL" }); }
+            if (u.protocol !== "https:" && u.protocol !== "http:") return sendJSON(res, 400, { error: "alertWebhookUrl must be http(s)" });
+            const blocked = await webhookBlockedReason(raw); // refuse private/loopback/metadata at set time (SSRF)
+            if (blocked) return sendJSON(res, 400, { error: `alertWebhookUrl ${blocked}` });
+            alertWebhookUrl = raw;
+          }
+        }
+        const updated = await store.setEngagement(m[1], { dataResidency: b.dataResidency, accessScope: b.accessScope, retentionDays: b.retentionDays, dpaVersion: b.dpaVersion, slaWindows, alertWebhookUrl });
         if (!updated) return sendJSON(res, 404, { error: "institution not found" });
-        await store.logAccess({ institutionId: inst.id, actorKind: "analyst", actor: analyst.username, action: "engagement_set", detail: b.slaWindows !== undefined ? "SLA windows updated" : (b.dpaVersion ? `DPA ${b.dpaVersion}` : "terms updated") }).catch(() => {});
+        const detailMsg = b.alertWebhookUrl !== undefined ? (alertWebhookUrl ? "client alert webhook set" : "client alert webhook cleared")
+          : b.slaWindows !== undefined ? "SLA windows updated" : (b.dpaVersion ? `DPA ${b.dpaVersion}` : "terms updated");
+        await store.logAccess({ institutionId: inst.id, actorKind: "analyst", actor: analyst.username, action: "engagement_set", detail: detailMsg }).catch(() => {});
         return sendJSON(res, 200, { engagement: updated });
       }
     }
@@ -542,6 +627,15 @@ const server = http.createServer(async (req, res) => {
       }
     }
 
+    // Alert history for an incident — who was notified, when, and whether delivery succeeded.
+    m = p.match(/^\/api\/institutions\/([^/]+)\/incidents\/([^/]+)\/alerts$/);
+    if (req.method === "GET" && m) {
+      const inst = await store.getInstitutionBySlug(m[1]);
+      if (!inst) return sendJSON(res, 404, { error: `unknown institution "${m[1]}"` });
+      if (!(await store.get(inst.id, m[2]))) return sendJSON(res, 404, { error: "incident not found" });
+      return sendJSON(res, 200, { alerts: await store.alertsForIncident(inst.id, m[2]) });
+    }
+
     if (req.method === "GET") return serveStatic(res, p);
     sendJSON(res, 405, { error: "method not allowed" });
   } catch (e) {
@@ -589,6 +683,11 @@ reaper.unref();
 await store.purgeExpiredIncidents().catch(() => {});
 const purger = setInterval(() => { store.purgeExpiredIncidents().catch(() => {}); }, 3600_000);
 purger.unref();
+// SLA alerting sweep: notify on due-soon / breach. On boot + every SOC_SLA_SWEEP_MS (default 60s).
+const slaSweepMs = Number(process.env.SOC_SLA_SWEEP_MS || 60_000);
+await runSlaSweep().catch(() => {});
+const slaSweeper = setInterval(() => { runSlaSweep().catch(() => {}); }, slaSweepMs);
+slaSweeper.unref();
 server.listen(PORT, HOST, () => {
   console.log(`\n⟦ Veriark SOC console ⟧ ${live ? "LIVE — governing via " + baseUrl : "STUB — no RAPTOR_API_KEY"}`);
   console.log(`  persistent · multi-tenant · operator-authed · open  http://localhost:${PORT}\n`);

@@ -270,6 +270,7 @@ function renderDetail(i) {
       <div class="kv"><span class="l">Summary</span><span class="v">${esc(i.incident.summary)}</span></div>
       <div class="kv"><span class="l">Sources</span><span class="v">${(i.incident.sources || []).map(esc).join(" · ")}</span></div>
       <div class="kv"><span class="l">Intake source</span><span class="v">${esc(sourceLabel(i.incident.source))}${i.incident.externalId ? ` · <span class="mono">${esc(i.incident.externalId)}</span>` : ""}</span></div>
+      <div class="alertline" id="alertLine"></div>
     </div>
     ${govCard(i)}
     ${action}
@@ -313,6 +314,21 @@ function renderDetail(i) {
     btn.disabled = false;
   };
   loadNotes(i);
+  loadAlerts(i);
+}
+
+// Notifications fired for this incident (new-incident + SLA triggers), newest delivery state per channel.
+async function loadAlerts(i) {
+  const line = $("#alertLine");
+  if (!line) return;
+  const r = await api("GET", `/api/institutions/${i.institution.slug}/incidents/${i.id}/alerts`);
+  const alerts = (r.body && r.body.alerts) || [];
+  if (!alerts.length) { line.innerHTML = `<span class="skip">No alerts fired for this incident.</span>`; return; }
+  const label = { new_incident: "New-incident", sla_due_soon: "SLA due-soon", sla_breached: "SLA breach" };
+  const cls = (s) => s === "sent" ? "ok" : s === "failed" ? "bad" : "skip";
+  const mark = (s) => s === "sent" ? "✓" : s === "failed" ? "— failed" : "· skipped";
+  line.innerHTML = `<span class="l" style="color:var(--faint)">Notifications:</span>` + alerts.map((a) =>
+    `<span class="${cls(a.status)}">${esc(label[a.trigger] || a.trigger)} → ${esc(a.channel)} ${mark(a.status)}</span>`).join("");
 }
 
 function showError(msg) {
@@ -355,6 +371,9 @@ async function renderMetrics() {
   const contracted = Boolean(body.slaContracted);
   const single = currentSlug !== "__all__";
   const isLead = (me && me.role === "lead");
+  // Alerting config is lead-only + per-client, so only fetch it when we'll render the editor.
+  const eng = (single && isLead) ? (await api("GET", `/api/institutions/${encodeURIComponent(currentSlug)}/engagement`)).body.engagement : null;
+  const cfg = (single && isLead) ? (await api("GET", "/api/config")).body : {};
   const scope = currentSlug === "__all__" ? "All clients" : ((institutions.find((i) => i.slug === currentSlug) || {}).name || currentSlug);
   const concluded = (c.sla_met || 0) + (c.sla_breached || 0);
   const pct = concluded ? Math.round((c.sla_met / concluded) * 100) : null;
@@ -376,6 +395,20 @@ async function renderMetrics() {
         <span class="slamsg" id="slaMsg"></span>
       </div>
       <div class="slahint">Applies to incidents ingested after saving — open incidents keep the deadline they were created under. Only a lead (Head of Delivery) can change contracted terms.</div>
+    </form>` : ``;
+  const webhook = (eng && eng.alert_webhook_url) || "";
+  const alertEditor = (single && isLead) ? `
+    <form id="alertForm" class="slaform">
+      <div class="slaformhead">Alerting — notify on new incidents awaiting approval & SLA breaches</div>
+      <div class="slahint">Operator channel (Veriark team): <b>${cfg.operatorAlertConfigured ? "configured ✓" : "not configured"}</b>${cfg.operatorAlertConfigured ? "" : " — set <code>SOC_OPERATOR_ALERT_WEBHOOK</code> in the environment"}. The client channel below is optional — it posts a short notice (incident ref, severity, a link; never the evidence) to this client's own endpoint: ntfy, a Slack incoming webhook, or any URL that accepts a POST.</div>
+      <div class="slainputs">
+        <label class="slai alertwide">client alert webhook URL<input type="url" id="alertUrl" placeholder="https://…  (blank = operator channel only)" value="${esc(webhook)}"></label>
+      </div>
+      <div class="slaactions">
+        <button class="btn primary" type="submit">Save alert channel</button>
+        ${webhook ? `<button class="btn" type="button" id="alertClear">Remove client channel</button>` : ``}
+        <span class="slamsg" id="alertMsg"></span>
+      </div>
     </form>` : ``;
   el.innerHTML = `<div class="metrics">
     <div class="mhead">Operational metrics — ${esc(scope)}</div>
@@ -406,7 +439,22 @@ async function renderMetrics() {
     </div>
     <div class="mnote"><b>${esc(slaLabel)}:</b> critical ${esc(win.critical ?? 15)}m · high ${esc(win.high ?? 60)}m · medium ${esc(win.medium ?? 240)}m · low ${esc(win.low ?? 1440)}m. ${esc(slaTail)} Time to respond is measured from alert detection, not breach start — we don't report a fabricated "mean time to detect."</div>
     ${editor}
+    ${alertEditor}
   </div>`;
+
+  const aform = $("#alertForm");
+  if (aform) {
+    const amsg = $("#alertMsg");
+    const asave = async (alertWebhookUrl) => {
+      amsg.textContent = "Saving…"; amsg.className = "slamsg";
+      const r = await api("POST", `/api/institutions/${encodeURIComponent(currentSlug)}/engagement`, { alertWebhookUrl });
+      if (r.status >= 400) { amsg.textContent = (r.body && r.body.error) || `error ${r.status}`; amsg.className = "slamsg bad"; return; }
+      await renderMetrics();
+    };
+    aform.onsubmit = (e) => { e.preventDefault(); asave($("#alertUrl").value.trim()); };
+    const aclr = $("#alertClear");
+    if (aclr) aclr.onclick = () => asave(null); // explicit clear → operator-only
+  }
 
   const form = $("#slaForm");
   if (form) {

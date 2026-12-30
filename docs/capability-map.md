@@ -1,0 +1,105 @@
+# Veriark Managed-SOC — Capability Map (living; held to completion)
+
+**Purpose.** This is the single held map of everything the Veriark managed-SOC app must be able to
+do to deliver best-in-class MSSP service — measured against the 2026 MDR/MSSP frontier
+(SIEM · XDR · SOAR · ITDR · CTEM/ASM · agentic SOC · post-quantum crypto-agility) **and** against
+the governance-over-execution moat that is Veriark's differentiation (every consequential action
+gated, provable, anchored, separation-of-duties).
+
+**How this map is used.** The map names what is next. I (the AI co-lead) hold it and build down it
+in sequence to completion — I do **not** hand back a menu or ask "what's next." The founder redirects
+priority if the sequence is wrong. Each capability ships as a full increment: schema → store → API →
+UI → tests → live browser verify → independent adversarial review (fold) → deploy → prod verify →
+this map updated. Status is graded from **real code**, re-verified each time it is touched.
+
+**Status legend.** ✅ BUILT (prod-wired, verified) · 🟡 PARTIAL (works, gaps named) ·
+⛔ ABSENT (not built) · 🧪 BUILT* (logic real, runs in stub/mock until a real connector/key is wired).
+
+_Last graded: 2026-12-30, at commit after per-engagement SLA windows (`7278685`)._
+
+---
+
+## A. Detection & intake (getting signal in)
+
+| # | Capability | Status | Evidence / gap |
+|---|---|---|---|
+| A1 | Vendor-neutral alert normalization | ✅ | `normalize.js` (generic + crowdstrike adapters → one canonical alert) |
+| A2 | Authenticated ingest endpoint (per institution) | ✅ | `POST /api/institutions/:slug/ingest`, dedup + gapless refs |
+| A3 | Containment connectors (real response tools) | 🧪 | `sensor.js` MockSensor works; `ProcuredSensor` inert until wired — **vendor-neutral by design** |
+| A4 | Detection engineering / correlation rules (SIEM-lite) | ⛔ | SOC has no own-detections; relies entirely on upstream alerts |
+| A5 | Threat-intel enrichment (IOC/reputation/context at ingest) | ⛔ | no enrichment; decisions made on raw alert fields only |
+| A6 | Searchable event/log store + query | ⛔ | incidents are stored; raw telemetry is not searchable |
+
+## B. Governed response (the moat)
+
+| # | Capability | Status | Evidence / gap |
+|---|---|---|---|
+| B1 | Raptor-governed authorize (deny-by-default) | ✅ | `raptor.js` authorize, `soc.js` handle |
+| B2 | Human-gate approval + earned-autonomy ladder (junior/senior/lead by severity) | ✅ | `soc.js` approve, `canApprove`, approve/reject routes |
+| B3 | Hard anchor-before-containment (refuse if unanchored) | ✅ | `soc.js` approve anchors in Raptor before sensor acts |
+| B4 | Recomputable SHA-256 evidence package, ledger-anchored | ✅ | `evidence.js`, `report.js`, anchor-or-refuse |
+| B5 | QA sign-off / separation of duties (approver ≠ QA) | ✅ | qa route, `canQA` |
+| B6 | SOAR / governed multi-step playbooks (codified, gated response sequences) | ⛔ | response is single containment action; no playbook orchestration |
+| B7 | Governed agentic SOC (AI triage/investigation under the gate + evidence spine) | ⛔ | **frontier leapfrog** — no autonomous investigation yet |
+
+## C. Operations (actually running the SOC)
+
+| # | Capability | Status | Evidence / gap |
+|---|---|---|---|
+| C1 | Cross-client triage queue (awaiting-approval first, no starvation) | ✅ | `GET /api/incidents`, `store.listAll` |
+| C2 | Case management (assignment + append-only notes, DB-enforced) | ✅ | migration 008, assign/notes routes |
+| C3 | SLA clock + compliance metrics (honest denominator) | ✅ | `sla.js`, `GET /api/metrics` |
+| C4 | Per-engagement contracted SLA windows | ✅ | migration 009, lead editor (just shipped) |
+| C5 | Incident & SLA-breach alerting / notification (operators + per-engagement client) | ✅ | `notify.js`, `alerts` table (010), `fireAlerts` + advisory-locked SLA sweep, SSRF-guarded webhooks, lead editor + per-incident Notifications line |
+| C6 | Client onboarding UI (institution + first user + engagement, no CLI) | 🟡 | ← **NEXT.** `bin/create-client.js` / `create-operator.js` only; no UI |
+| C7 | Operator action audit (complete, reviewable) | 🟡 | `access_log` + access-log route exist; coverage partial |
+| C8 | RBAC depth (roles, scoping, least privilege UI) | 🟡 | junior/senior/lead + severity ladder; no custom roles/scopes |
+| C9 | Ticketing / escalation / on-call & shift coverage | ⛔ | no escalation or coverage model |
+
+## D. Client-facing surface & reporting
+
+| # | Capability | Status | Evidence / gap |
+|---|---|---|---|
+| D1 | Client portal (scoped incidents + redacted reports) | ✅ | `portal.html/js`, `/api/portal/*`, RLS-scoped |
+| D2 | Per-incident verifiable report (recomputable hash) | ✅ | `report.js`, `/report(.html)` |
+| D3 | Data governance: DPA terms, retention enforcement, access log | ✅ | migration 006, engagement, purge |
+| D4 | Published trust floor (guarantees, gates, what we will NOT do) | ✅ | `trust-floor.js`, `trust.html` |
+| D5 | Scheduled periodic exec/posture reporting (weekly/monthly, anchored) | ⛔ | only per-incident reports exist |
+
+## E. Platform, security & frontier
+
+| # | Capability | Status | Evidence / gap |
+|---|---|---|---|
+| E1 | Multi-tenancy + RLS (app predicates + DB RLS, verified) | ✅ | migrations 004–007, verified behaviorally |
+| E2 | Health/liveness probe | ✅ | `GET /healthz` |
+| E3 | Post-quantum crypto-agility (dual-sign evidence, algorithm agility) | ⛔ | **frontier** — evidence is SHA-256 / Ed25519 only |
+| E4 | ITDR (identity threat detection & response), governed-native | ⛔ | **frontier** |
+| E5 | CTEM / ASM / continuous exposure & vulnerability management, governed-native | ⛔ | **frontier** — confirmed absent (no CVE/scanner/exposure) |
+| E6 | In-app usage metering / billing surface | ⛔ | Raptor governs spend upstream; no in-app SOC billing view |
+
+---
+
+## Build sequence (I drive top-down; founder reorders if wrong)
+
+**Tier 1 — Operability (can't run the service without these):**
+1. ~~C5 Incident & SLA-breach alerting~~ ✅ shipped 2026-12-30
+2. **C6 Client onboarding UI** ← next
+3. C7 Operator action audit completeness
+
+**Tier 2 — SOC depth (makes the service substantive):**
+4. A5 Threat-intel enrichment
+5. B6 SOAR / governed playbooks
+6. A4 Detection/correlation rules (SIEM-lite)
+7. A6 Searchable event/log store
+
+**Tier 3 — Reporting & governance surface:**
+8. D5 Scheduled exec/posture reporting
+9. C8 RBAC depth · C9 ticketing/escalation/coverage
+
+**Tier 4 — Frontier leapfrog (best-in-class, the differentiation):**
+10. B7 Governed agentic SOC
+11. E3 Post-quantum crypto-agility
+12. E4 ITDR · E5 CTEM/ASM — governed-native
+
+**Deliberately deferred (named, not dropped):** A3 real containment connectors (vendor-neutral,
+customer-driven at engagement time); SLA per-engagement C7-style follow-up (partial-contract pinning).
