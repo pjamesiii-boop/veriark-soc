@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Veriark — Your Security Portal</title>
+<link rel="icon" type="image/png" href="/assets/favicon-64.png">
 <style>
   :root{--navy:#0b1f3a;--navy2:#12325c;--ink:#1a2230;--muted:#5b6678;--faint:#8a94a4;--line:#e5e9f0;--bg:#f4f6fa;--orange:#e4621f;--green:#0f8a4d;--amber:#b4610f;--red:#b11;--blue:#245;--mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
   *{box-sizing:border-box}
@@ -11,8 +12,10 @@
   body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif}
   .top{display:flex;align-items:center;gap:14px;padding:16px 26px;background:#fff;border-bottom:1px solid var(--line)}
   .brand{display:flex;align-items:center;gap:10px;font-weight:800;color:var(--navy)}
-  .brand .mark{width:26px;height:26px;border-radius:7px;background:linear-gradient(135deg,var(--orange),#ffb27a);display:grid;place-items:center;color:#2a1405;font-weight:900}
-  .brand small{display:block;font-weight:600;color:var(--muted);letter-spacing:.14em;font-size:10px;text-transform:uppercase}
+  .brand .brand-logo{height:30px;width:auto;display:block}
+  .brand .brand-tag{align-self:center;font-weight:600;color:var(--muted);letter-spacing:.14em;font-size:10px;text-transform:uppercase;padding-left:12px;border-left:1px solid var(--line)}
+  .brand--center{justify-content:center;margin-bottom:8px}
+  .brand--center .brand-logo{height:42px}
   .spacer{flex:1}
   .who{display:flex;align-items:center;gap:10px;font-size:13px;color:var(--muted)}
   .who b{color:var(--ink)}
@@ -60,7 +63,7 @@
 </head>
 <body>
   <header class="top">
-    <div class="brand"><span class="mark" aria-hidden="true">V</span><span>VERIARK<small>Security Portal</small></span></div>
+    <div class="brand"><img class="brand-logo" src="/assets/veriark-logo-navy@2x.png" alt="Veriark"><span class="brand-tag">Security Portal</span></div>
     <div class="spacer"></div>
     <div id="who" class="who" hidden><span>Signed in: <b id="whoName"></b> · <span id="whoInst"></span></span><button class="btn" id="logout">Sign out</button></div>
   </header>
@@ -73,7 +76,7 @@
 
   <div id="loginOverlay" class="loginOverlay" hidden>
     <form id="loginForm" class="loginCard" autocomplete="on">
-      <div class="brand"><span class="mark" aria-hidden="true">V</span><span>VERIARK<small>Security Portal</small></span></div>
+      <div class="brand brand--center"><img class="brand-logo" src="/assets/veriark-logo-navy@2x.png" alt="Veriark"></div>
       <h1>Sign in</h1>
       <p class="sub">Your organization's secure view of the security Veriark operates for you.</p>
       <label for="u">Email</label>

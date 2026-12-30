@@ -116,7 +116,7 @@ async function currentAnalyst(req) {
   return store.getSessionAnalyst(sessionTokenHash(tok));
 }
 
-const MIME = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".svg": "image/svg+xml", ".ico": "image/x-icon" };
+const MIME = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".svg": "image/svg+xml", ".ico": "image/x-icon", ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp" };
 async function serveStatic(res, urlPath) {
   const rel = urlPath === "/" ? "/index.html" : urlPath === "/portal" ? "/portal.html" : urlPath === "/trust" ? "/trust.html" : urlPath;
   const file = normalize(join(PUB, rel));
