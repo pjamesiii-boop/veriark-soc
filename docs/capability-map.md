@@ -58,7 +58,7 @@ _Last graded: 2026-12-30, at commit after per-engagement SLA windows (`7278685`)
 | C4 | Per-engagement contracted SLA windows | ✅ | migration 009, lead editor (just shipped) |
 | C5 | Incident & SLA-breach alerting / notification (operators + per-engagement client) | ✅ | `notify.js`, `alerts` table (010), `fireAlerts` + advisory-locked SLA sweep, SSRF-guarded webhooks, lead editor + per-incident Notifications line |
 | C6 | Client onboarding UI (institution + first user + engagement, no CLI) | ✅ | lead-only 5-step wizard: create tenant → reveal-once ingest token → engagement terms → client login (one-time password) → send-a-test-alert go-live; `POST /:slug/clients`, server-validated slug |
-| C7 | Operator action audit (complete, reviewable, tamper-evident) | ✅ | every consequential action logged (approve/reject/qa/assign/note/onboard/offboard/role/login/logout/engagement/alert); hash-chained (edit/reorder/delete detected); lead-only global audit view + watchable integrity check (`/api/audit`, `/api/audit/verify`, migration 011) |
+| C7 | Operator action audit (complete, reviewable, tamper-evident) | ✅ | every consequential action logged (approve/reject/qa/assign/note/onboard/offboard/role/login/logout/engagement/alert); hash-chained (edit/reorder/delete detected) with the head sealed to Raptor's independent append-only ledger (external witness vs a wholesale re-chain); lead-only global audit view + watchable integrity check (`/api/audit`, `/api/audit/verify`, migration 011) |
 | C8 | RBAC depth (roles, scoping, least privilege UI) | 🟡 | junior/senior/lead + severity ladder; no custom roles/scopes |
 | C9 | Ticketing / escalation / on-call & shift coverage | ⛔ | no escalation or coverage model |
 
