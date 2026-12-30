@@ -86,6 +86,21 @@ test("deleteInstitution cascades: incidents + client users + access logs removed
   }
 });
 
+test("listAll: cross-client triage — carries institution name + slug, awaiting-approval sorts first", async () => {
+  const a = await store.createInstitution({ name: "Alpha Bank", slug: "alpha" });
+  const b = await store.createInstitution({ name: "Beta Pay", slug: "beta" });
+  const r1 = await store.createIngested(a.id, canon("x1"), randomUUID(), "soc.contain");
+  const r2 = await store.createIngested(b.id, canon("x2"), randomUUID(), "soc.contain");
+  await store.setStatus(a.id, r1.row.id, "resolved");
+  await store.setStatus(b.id, r2.row.id, "held");
+
+  const all = await store.listAll();
+  const mine = all.filter((x) => [r1.row.id, r2.row.id].includes(x.id));
+  assert.equal(mine.length, 2, "both clients' incidents appear in one list");
+  assert.ok(mine.every((x) => x.institution_name && x.institution_slug), "each row carries institution name + slug");
+  assert.ok(all.findIndex((x) => x.id === r2.row.id) < all.findIndex((x) => x.id === r1.row.id), "held (awaiting approval) sorts above resolved");
+});
+
 test("trust floor is a versioned artifact carrying the honesty refusals", () => {
   assert.ok(TRUST_FLOOR.version && TRUST_FLOOR.updated);
   assert.ok(TRUST_FLOOR.guarantees.length && TRUST_FLOOR.humanGates.length && TRUST_FLOOR.dataHandling.length);

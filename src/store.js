@@ -104,6 +104,22 @@ export class IncidentStore {
     return (await this.db.query(sql, params)).rows;
   }
 
+  // Cross-institution triage view (operators see every tenant — this is the unified SOC queue).
+  // Prioritizes what needs action: awaiting-approval first, then by severity, then SLA urgency. Capped.
+  async listAll({ limit = 300 } = {}) {
+    const n = Math.min(Math.max(Number(limit) || 300, 1), 1000);
+    const sql = `
+      SELECT i.*, inst.name AS institution_name, inst.slug AS institution_slug
+      FROM incidents i JOIN institutions inst ON inst.id = i.institution_id
+      ORDER BY
+        (i.status = 'held') DESC,
+        CASE lower(i.severity) WHEN 'critical' THEN 4 WHEN 'high' THEN 3 WHEN 'medium' THEN 2 ELSE 1 END DESC,
+        i.sla_due_at ASC NULLS LAST,
+        i.created_at DESC
+      LIMIT $1`;
+    return (await this.db.query(sql, [n])).rows;
+  }
+
   // claim atomically moves a held incident to 'approving' — the at-most-once gate. Exactly one of N
   // concurrent callers gets the row back; the losers get null (already in progress / closed / wrong
   // tenant). Mirrors Raptor SOAR's conditional-UPDATE claim.

@@ -304,6 +304,12 @@ const server = http.createServer(async (req, res) => {
       if (origin && origin !== expectedOrigin(req)) return sendJSON(res, 403, { error: "cross-origin request refused" });
     }
 
+    // Unified cross-client triage queue — every client's incidents in one prioritized view (the SOC queue).
+    if (req.method === "GET" && p === "/api/incidents") {
+      const rows = await store.listAll({ limit: url.searchParams.get("limit") });
+      return sendJSON(res, 200, { incidents: rows.map((row) => ({ ...rowToView(row), institution: { name: row.institution_name, slug: row.institution_slug } })) });
+    }
+
     if (p === "/api/institutions") {
       if (req.method === "GET") return sendJSON(res, 200, { institutions: await store.listInstitutions() });
       if (req.method === "POST") {

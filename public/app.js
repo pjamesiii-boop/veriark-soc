@@ -3,8 +3,9 @@ const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "
 
 let me = null; // current analyst { id, username, displayName, role }
 let institutions = [];
-let currentSlug = null;
-let incidents = [];
+let currentSlug = "__all__"; // "__all__" = unified cross-client triage view (default)
+let incidents = [];      // the currently-filtered queue
+let allIncidents = [];   // every client's incidents (fetched once, filtered client-side)
 let selected = null;
 
 async function api(method, path, body) {
@@ -38,11 +39,12 @@ async function boot() {
   const d = (await api("GET", "/api/institutions")).body;
   institutions = d.institutions || [];
   const sel = $("#inst");
-  sel.innerHTML = institutions.map((i) => `<option value="${esc(i.slug)}">${esc(i.name)}</option>`).join("");
-  sel.onchange = () => { currentSlug = sel.value; selected = null; refresh(); };
+  sel.innerHTML = `<option value="__all__">All clients</option>` + institutions.map((i) => `<option value="${esc(i.slug)}">${esc(i.name)}</option>`).join("");
+  sel.value = "__all__"; currentSlug = "__all__";
+  sel.onchange = () => { currentSlug = sel.value; selected = null; applyFilter(); };
 
   $("#simulate").onclick = simulate;
-  if (institutions.length) { currentSlug = institutions[0].slug; await refresh(); } else { $("#list").innerHTML = ""; }
+  await refresh();
 }
 
 function showLogin() {
@@ -61,31 +63,37 @@ function showLogin() {
 }
 
 async function refresh() {
-  if (!currentSlug) return;
-  const d = (await api("GET", `/api/institutions/${currentSlug}/incidents`)).body;
-  incidents = d.incidents || [];
-  const inst = institutions.find((i) => i.slug === currentSlug);
-  $("#queueHead").textContent = `Incident queue — ${inst ? inst.name : currentSlug}`;
+  const d = (await api("GET", "/api/incidents")).body;
+  allIncidents = d.incidents || [];
+  applyFilter();
+}
+
+// Filter the already-fetched cross-client list by the dropdown (All clients / one client) and render.
+function applyFilter() {
+  incidents = currentSlug === "__all__" ? allIncidents : allIncidents.filter((i) => i.institution && i.institution.slug === currentSlug);
+  const scope = currentSlug === "__all__" ? "All clients" : ((institutions.find((i) => i.slug === currentSlug) || {}).name || currentSlug);
+  const held = incidents.filter((i) => i.status === "held").length;
+  $("#queueHead").textContent = `Triage queue — ${scope}${held ? ` · ${held} awaiting approval` : ""}`;
   renderQueue();
   if (selected) { const s = incidents.find((i) => i.id === selected); if (s) renderDetail(s); else showEmpty(); }
   else showEmpty();
 }
 
 function showEmpty() {
-  const inst = institutions.find((i) => i.slug === currentSlug);
-  const name = inst ? inst.name : "this client";
+  const all = currentSlug === "__all__";
+  const name = all ? "any client" : ((institutions.find((i) => i.slug === currentSlug) || {}).name || "this client");
   const d = $("#detail");
   if (!incidents.length) {
     d.innerHTML = `<div class="empty"><div>
-      <div class="eh">No incidents for ${esc(name)} yet</div>
-      <div class="es">This client's queue is clear. Simulate an incoming alert to watch the process: the risk
-        is assessed, the containment is held for your approval, and a sealed evidence record is produced.</div>
+      <div class="eh">${all ? "No incidents across your clients" : `No incidents for ${esc(name)} yet`}</div>
+      <div class="es">The queue is clear. Simulate an incoming alert to watch the process: the risk is
+        assessed, the containment is held for your approval, and a sealed evidence record is produced.</div>
       <button class="btn primary" id="simulate2">⚡ Simulate incoming alert</button></div></div>`;
     const s2 = $("#simulate2"); if (s2) s2.onclick = simulate;
   } else {
     d.innerHTML = `<div class="empty"><div>
-      <div class="eh">${incidents.length} incident${incidents.length === 1 ? "" : "s"} for ${esc(name)}</div>
-      <div class="es">Select an incident from the queue to review its governance decision and evidence.</div></div></div>`;
+      <div class="eh">${incidents.length} incident${incidents.length === 1 ? "" : "s"} ${all ? "across your clients" : `for ${esc(name)}`}</div>
+      <div class="es">Select an incident from the queue to review its decision and evidence.</div></div></div>`;
   }
 }
 
@@ -123,10 +131,10 @@ function renderQueue() {
   const list = $("#list");
   if (!incidents.length) { list.innerHTML = ""; return; }
   list.innerHTML = incidents.map((i) => `
-    <div class="inc ${i.id === selected ? "sel" : ""}" data-id="${i.id}" tabindex="0" role="button" aria-label="Incident ${esc(i.ref)}">
+    <div class="inc ${i.id === selected ? "sel" : ""}" data-id="${i.id}" tabindex="0" role="button" aria-label="Incident ${esc(i.ref)} for ${esc(i.institution ? i.institution.name : "")}">
       <span class="sev ${esc(i.incident.severity)}" aria-hidden="true"></span>
       <div><div class="t">${esc(i.incident.summary)}</div>
-        <div class="m">${esc(i.ref)} · ${esc(i.incident.target)} · ${esc(i.incident.severity)}${i.incident.source ? " · " + esc(sourceLabel(i.incident.source)) : ""}</div></div>
+        <div class="m"><b class="client">${esc(i.institution ? i.institution.name : "")}</b> · ${esc(i.ref)} · ${esc(i.incident.target)} · ${esc(i.incident.severity)}</div></div>
       <div class="r">${badge(i.status)}${slaChip(i.sla)}</div>
     </div>`).join("");
   for (const el of list.querySelectorAll(".inc")) {
@@ -162,7 +170,7 @@ function evidenceCard(i) {
     <div style="margin-top:14px">${anchored
       ? `<span class="anchored">● Sealed in the append-only ledger</span>`
       : `<span class="badge b-denied">Not sealed to the ledger — ${esc(e.anchorNote || "")}</span>`}</div>
-    <div style="margin-top:14px"><a class="btn ghost" style="text-decoration:none;display:inline-block" href="/api/institutions/${esc(currentSlug)}/incidents/${esc(i.id)}/report.html" target="_blank" rel="noopener">📄 Open evidence report ↗</a></div></div>`;
+    <div style="margin-top:14px"><a class="btn ghost" style="text-decoration:none;display:inline-block" href="/api/institutions/${esc(i.institution.slug)}/incidents/${esc(i.id)}/report.html" target="_blank" rel="noopener">📄 Open evidence report ↗</a></div></div>`;
 }
 
 // QA sign-off — the Head-of-Delivery gate. Shows the signed attestation, or the sign-off action for an
@@ -224,16 +232,16 @@ function renderDetail(i) {
   const ap = $("#approve");
   if (ap) ap.onclick = async () => {
     ap.disabled = true; ap.textContent = "Recording approval…";
-    const r = await api("POST", `/api/institutions/${currentSlug}/incidents/${i.id}/approve`);
+    const r = await api("POST", `/api/institutions/${i.institution.slug}/incidents/${i.id}/approve`);
     await refresh();
     if (r.body.error) showError(`Could not complete: ${r.body.error}`);
   };
   const rj = $("#reject");
-  if (rj) rj.onclick = async () => { await api("POST", `/api/institutions/${currentSlug}/incidents/${i.id}/reject`); await refresh(); };
+  if (rj) rj.onclick = async () => { await api("POST", `/api/institutions/${i.institution.slug}/incidents/${i.id}/reject`); await refresh(); };
   const qb = $("#qaBtn");
   if (qb) qb.onclick = async () => {
     qb.disabled = true; qb.textContent = "Signing off…";
-    const r = await api("POST", `/api/institutions/${currentSlug}/incidents/${i.id}/qa`);
+    const r = await api("POST", `/api/institutions/${i.institution.slug}/incidents/${i.id}/qa`);
     await refresh();
     if (r.body.error) showError(`QA sign-off failed: ${r.body.error}`);
   };
@@ -248,8 +256,9 @@ function showError(msg) {
 }
 
 async function simulate() {
-  if (!currentSlug) return;
-  const r = await api("POST", `/api/institutions/${currentSlug}/incidents`);
+  const slug = currentSlug === "__all__" ? (institutions[0] && institutions[0].slug) : currentSlug;
+  if (!slug) return;
+  const r = await api("POST", `/api/institutions/${slug}/incidents`);
   if (r.body.incident) { selected = r.body.incident.id; await refresh(); }
   else if (r.body.error) showError(r.body.error);
 }
