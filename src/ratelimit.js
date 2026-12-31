@@ -3,12 +3,17 @@
 // spam metered model calls. NOT distributed: at single-instance scale this is the whole control; when the
 // app scales horizontally this must move to a shared store (see the B7 sunset note). Pure logic with an
 // injectable clock so it is unit-testable without wall-clock flakiness.
-export function makeRateLimiter({ max, windowMs }) {
+export function makeRateLimiter({ max, windowMs, pruneEvery = 500 }) {
   const hits = new Map(); // key -> ascending timestamps within the window
-  return {
+  let sincePrune = 0;
+  const api = {
     // Records the hit and returns { allowed, retryAfterMs }. When blocked, nothing is recorded and
     // retryAfterMs says when the oldest in-window hit ages out.
     check(key, now = Date.now()) {
+      // Self-pruning so idle keys can't accumulate unbounded (gauntlet Area-8 fold): every `pruneEvery`
+      // checks, drop stale entries. Cheap (O(keys) amortized once per 500 calls); keeps the Map bounded
+      // without a scheduler. (Distributed rate-limit remains the B7 horizontal-scale sunset.)
+      if (++sincePrune >= pruneEvery) { sincePrune = 0; api.prune(now); }
       const arr = (hits.get(key) || []).filter((t) => t > now - windowMs);
       if (arr.length >= max) {
         hits.set(key, arr);
@@ -27,4 +32,5 @@ export function makeRateLimiter({ max, windowMs }) {
     },
     _size() { return hits.size; },
   };
+  return api;
 }

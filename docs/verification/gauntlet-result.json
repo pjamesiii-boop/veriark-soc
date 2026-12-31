@@ -1,0 +1,45 @@
+{
+  "schema": "gauntlet-result/v1",
+  "app_id": "veriark-soc",
+  "product": "Veriark SOC (MSSP platform)",
+  "generated": "2026-12-31T00:00:00.000Z",
+  "source_report": "docs/verification/verification-gauntlet.md",
+  "spec_of_record": "docs/capability-map.md",
+  "commit": "cfb1ca1",
+  "competitors": ["Arctic Wolf", "Expel", "Red Canary", "Palo Alto Cortex XSOAR", "Splunk SOAR", "Tenable", "Qualys", "XM Cyber"],
+  "verdict": "production-limited",
+  "areas": [
+    { "id": 0,  "name": "Feature Completeness & Thesis",      "verdict": "pass", "severity_counts": { "critical": 0, "high": 0, "moderate": 0, "low": 1 }, "floor_position": "above", "hard_failures": [], "notes": "Thesis real on every path (deny-by-default, fail-closed, anchor-or-refuse, agent-cannot-act); gasps shown; category teardown done." },
+    { "id": 1,  "name": "Requirements & Spec Conformance",    "verdict": "pass", "severity_counts": { "critical": 0, "high": 0, "moderate": 0, "low": 1 }, "floor_position": "at",    "hard_failures": [], "notes": "Every capability-map ✅ row Met + reachable; E6 billing correctly absent. LOW: engines.node looser than E3 req (folded to >=24.6)." },
+    { "id": 2,  "name": "Architecture",                       "verdict": "pass", "severity_counts": { "critical": 0, "high": 0, "moderate": 0, "low": 0 }, "floor_position": "n/a",   "hard_failures": [], "notes": "No circular deps; invariants survive bypass; 3 files >500 LOC cohesive. Immutability-wording MED resolved: case_notes/investigations REVOKE-enforced in prod; access_log addressed in Area 7." },
+    { "id": 3,  "name": "Security",                           "verdict": "pass", "severity_counts": { "critical": 0, "high": 0, "moderate": 0, "low": 2 }, "floor_position": "at",    "hard_failures": [], "notes": "Tenant isolation holds every route; ?slug=/?institution= bypass fixed+reconfirmed; SPKI public-only, no key leak (prod-reverified). LOW: single-process throttle; SSRF DNS-rebind TOCTOU." },
+    { "id": 4,  "name": "Automated Tests",                    "verdict": "pass", "severity_counts": { "critical": 0, "high": 0, "moderate": 0, "low": 0 }, "floor_position": "n/a",   "hard_failures": [], "notes": "144 tests on real Postgres; every thesis-critical acceptance criterion encoded; no critical path untested." },
+    { "id": 5,  "name": "UI/UX",                              "verdict": "pass", "severity_counts": { "critical": 0, "high": 0, "moderate": 1, "low": 2 }, "floor_position": "at",    "hard_failures": [], "notes": "Honest framing pervasive + load-bearing; 5E human sovereignty met; gasps shown not narrated. MED: 10-button masthead density (mitigated by hero). LOW: --faint contrast, role=button divs." },
+    { "id": 6,  "name": "End-to-End Workflows / Journeys",    "verdict": "pass", "severity_counts": { "critical": 0, "high": 0, "moderate": 0, "low": 1 }, "floor_position": "at",    "hard_failures": [], "notes": "Every stuck/broken state (stuck approving, anchor failure, Raptor/DB/Anthropic down) recovers to an honestly-labelled state; no dead-ends." },
+    { "id": 7,  "name": "Data Integrity",                     "verdict": "pass", "severity_counts": { "critical": 0, "high": 0, "moderate": 1, "low": 0 }, "floor_position": "n/a",   "hard_failures": [], "notes": "Anchor-or-refuse holds; recompute after round-trip correct; no false anchored. MED: audit access_log detection-only (no REVOKE) — honestly framed; FOLDED this run (REVOKE added + applied in prod)." },
+    { "id": 8,  "name": "Performance",                        "verdict": "pass", "severity_counts": { "critical": 0, "high": 0, "moderate": 2, "low": 1 }, "floor_position": "n/a",   "hard_failures": [], "notes": "Fine at founder scale. MED: un-indexed data->> scans; synchronous ~11-30s investigations. LOW: ratelimit prune() never called (folded — wired)." },
+    { "id": 9,  "name": "Deployment Readiness",              "verdict": "pass", "severity_counts": { "critical": 0, "high": 0, "moderate": 1, "low": 1 }, "floor_position": "n/a",   "hard_failures": [], "notes": "node:24 PQC confirmed live in prod; non-bypassing app role confirmed. MED: ephemeral demo signing key (disclosed; provision VERIARK_SIGNING_* before external reliance). LOW: schema-drift risk, minimal healthz." },
+    { "id": 10, "name": "AI Safety / Governance",            "verdict": "pass", "severity_counts": { "critical": 0, "high": 0, "moderate": 0, "low": 1 }, "floor_position": "above", "hard_failures": [], "notes": "Governed-AI invariant verified; exactly 1 OPEN (model-judgment) path, human-gated + anchored; agent structurally cannot act; a hallucinated contain-call errors not acts. LOW: prompt-injection bound (human-reviewed recommendation worst case)." },
+    { "id": 11, "name": "Dead Code & Technical Debt",        "verdict": "pass", "severity_counts": { "critical": 0, "high": 0, "moderate": 0, "low": 1 }, "floor_position": "n/a",   "hard_failures": [], "notes": "Zero TODO/stub; 4 inert seams correctly intentional. LOW: a few unused catalogue exports (housekeeping)." },
+    { "id": 12, "name": "Production Operations & Launch",    "verdict": "pass", "severity_counts": { "critical": 0, "high": 0, "moderate": 3, "low": 0 }, "floor_position": "below", "hard_failures": [], "notes": "Sound ops spine (health probe, fail-closed gov, deduped SLA alerting + auto-escalation, runbook). MED: operator alert webhook default-unset (verify in prod); no in-product support path (below floor); no backup-restore doc (folded into PRODUCTION.md). Differentiator not publicly witnessable." },
+    { "id": 13, "name": "Privacy & Compliance",             "verdict": "pass", "severity_counts": { "critical": 0, "high": 0, "moderate": 0, "low": 1 }, "floor_position": "at",    "hard_failures": [], "notes": "Privacy cascade complete on every tenant table; offboard anchored-before-delete; Art.14 oversight real. LOW: audit-retention vs right-to-erasure tension (deliberate, documented)." },
+    { "id": 14, "name": "IP & Proprietary-Asset Protection", "verdict": "pass", "severity_counts": { "critical": 0, "high": 0, "moderate": 1, "low": 0 }, "floor_position": "n/a",   "hard_failures": [], "notes": "Zero runtime deps beyond pg; no bundled fonts/CDN; no false ®/patent/trademark claim (only a disavowal). MED: ip-package-tracker.md absent (folded — created)." },
+    { "id": 15, "name": "Human Position",                    "verdict": "pass", "severity_counts": { "critical": 0, "high": 0, "moderate": 0, "low": 1 }, "floor_position": "at",    "hard_failures": [], "notes": "Human remains decider on consequential actions; no false oversight claim; augments not deskills. LOW: 'it cannot act' is an architectural invariant (guard against a future sensor-wiring)." },
+    { "id": 16, "name": "Uniformity & Completion",          "verdict": "pass", "severity_counts": { "critical": 0, "high": 0, "moderate": 0, "low": 0 }, "floor_position": "n/a",   "hard_failures": [], "notes": "One governance spine (not three); honest-labeling vocabulary consistent; zero reachable TODO/stub." }
+  ],
+  "target": {
+    "verdict": "astonishes",
+    "gasp_delivered": true,
+    "shown_not_narrated": true,
+    "witnessed": "path",
+    "_note": "All four core gasps (governed gate, AI-investigation replay, post-quantum badge, exposure-under-active-attack) are delivered and SHOWN (not narrated) to the authenticated operator — a real witness with a real path. BUT they are NOT publicly witnessable: a stranger reaches only /trust (honest narration) + /api/evidence-keys (public keys, no in-browser verifier in this repo). Operator-whole = astonishes; public-whole = real-but-invisible. The external witness path is the highest-leverage Target investment."
+  },
+  "floor_surfaces_below_unaccepted": 1,
+  "_floor_note": "One below-floor user-visible surface not yet founder-accepted: support/external-witness (no in-product support path; differentiator not publicly witnessable). This gates production-GENERAL, not controlled-beta — hence verdict production-limited.",
+  "accepted_risks": [
+    "Response/scanner/IdP connectors are inert vendor-neutral seams (MockSensor/ProcuredSensor) until a client's tools are wired — honestly labelled simulated.",
+    "Deterministic correlation, not UEBA/ML; CTEM 'validation' = live-incident correlation, not pen-test/BAS — both named.",
+    "Single-process ops (rate limiter, grouping) + un-indexed scans — fine at founder scale; horizontal scale is the documented sunset.",
+    "Governance wedge is copyable — not yet a moat; the gate is adoption/evidence (the product's own honesty)."
+  ]
+}

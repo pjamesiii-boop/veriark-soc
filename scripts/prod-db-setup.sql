@@ -38,6 +38,14 @@ REVOKE UPDATE, DELETE ON case_notes FROM veriark_soc_app;
 -- (If ALTER DEFAULT PRIVILEGES did not cover it, also run: GRANT SELECT, INSERT ON investigations TO veriark_soc_app;)
 REVOKE UPDATE, DELETE ON investigations FROM veriark_soc_app;
 
+-- APPEND-ONLY enforcement for the audit hash-chain (access_log, migration 011). Run AFTER 011.
+-- The chain already DETECTS tampering (each entry commits to the prior; an edit/delete breaks verifyAuditChain,
+-- and the head is checkpointed to Raptor's external ledger). This REVOKE makes it tamper-PROOF at the app-role
+-- level too — the application can only INSERT audit rows, never UPDATE/DELETE them — matching the
+-- case_notes/investigations posture. (Gauntlet Area-7 fold: close the "detection-only" gap.) FK was dropped
+-- in migration 011 so audit rows survive client offboard; this REVOKE does not affect that.
+REVOKE UPDATE, DELETE ON access_log FROM veriark_soc_app;
+
 -- E5 exposures (migration 019) are MUTABLE by design (status workflow + idempotent re-scan upsert), so —
 -- unlike case_notes/investigations — they keep the default SELECT/INSERT/UPDATE grant (no REVOKE). The app
 -- never hard-deletes an exposure; FK ON DELETE CASCADE purges on institution offboard (privacy). If the

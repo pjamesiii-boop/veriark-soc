@@ -40,3 +40,24 @@ to take it live — and the explicit list of inputs that are the founder's to pr
    ingest → approve → report flow against the live tenant and confirm the evidence anchors in Raptor.
 
 **Not deployed yet. No production governance, EDR, or client data is wired — all gated on the above.**
+
+## Backup, restore & disaster recovery (gauntlet Area-12 fold)
+
+The evidence-bearing Postgres is the durability-critical asset. Veriark's provable evidence is only as
+durable as this DB **plus** the Raptor ledger anchor (the external, independent copy of each evidence hash).
+
+- **Backups:** Railway Postgres provides managed automated backups. Treat them as the primary restore source.
+  In addition, take a periodic logical dump of the app DB as an independent copy:
+  `pg_dump "<owner-dsn>" -Fc -f veriark-soc-<UTC-date>.dump` (owner role; store off-platform, encrypted).
+  Priority tables for integrity review: `incidents`, `investigations`, `case_notes`, `access_log`,
+  `exposures`, `institutions` (+ `schema_migrations`).
+- **Restore drill (run before relying on it):** restore the dump into a scratch DB
+  (`pg_restore -d "<scratch-dsn>" --clean --if-exists veriark-soc-<date>.dump`), then verify integrity, not
+  just row counts: the audit hash-chain still verifies (`GET /api/audit/verify`), evidence packages still
+  recompute (`verify()` → valid), and the chain head still matches the Raptor ledger checkpoint. A restore
+  that passes row counts but fails chain-verify indicates tampering or corruption, not a clean restore.
+- **Re-provision after restore:** a fresh DB restored by the owner must re-run `prod-db-setup.sql`
+  (role grants + the append-only REVOKEs on `case_notes`, `investigations`, `access_log`) before the app
+  reconnects as the non-bypassing role — the REVOKEs are a prod-provisioning property, not in migrations.
+- **The ledger is the backstop:** even on total DB loss, each evidence package's hash was anchored to
+  Raptor's append-only ledger, so historical evidence remains independently attestable.
