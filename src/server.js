@@ -1400,6 +1400,8 @@ const reportSweeper = setInterval(() => { runReportSweep().catch(() => {}); }, r
 reportSweeper.unref();
 server.listen(PORT, HOST, () => {
   console.log(`\n⟦ Veriark SOC console ⟧ ${live ? "LIVE — governing via " + baseUrl : "STUB — no RAPTOR_API_KEY"}`);
+  // B7 agent state — observable from logs so activation is verifiable without the authed UI.
+  console.log(`⟦ AI agent ⟧ ${agentLive ? `LIVE — ${reasoner.label} (read-only; cannot act)` : "SIMULATED — no ANTHROPIC_API_KEY (deterministic stub)"}`);
   console.log(`  persistent · multi-tenant · operator-authed · open  http://localhost:${PORT}\n`);
   // Raptor connectivity preflight — AFTER listen and NON-blocking, so a slow/hung Raptor can never gate
   // liveness (/healthz always answers). The client has a request timeout; this only WARNS. Read-only.
