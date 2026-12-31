@@ -938,6 +938,25 @@ export class IncidentStore {
       [institutionId, incidentId])).rows;
   }
 
+  // E4 — ITDR identity lens. Fetch veriark-detection incidents whose rule is on the IDENTITY plane
+  // (ruleKey ∈ the identity set, parsed from external_id `ruleKey:entity:bucket`). Tenant-scoped. The
+  // caller groups by subject (account/source) to build per-identity risk. No new column — derived.
+  async identityIncidents({ scopeIds = null, ruleKeys = [], limit = 500 } = {}) {
+    if (!ruleKeys.length) return [];
+    const params = [ruleKeys];
+    let where = "i.source = 'veriark-detection' AND split_part(i.external_id, ':', 1) = ANY($1)";
+    if (scopeIds && scopeIds.length) { params.push(scopeIds); where += ` AND i.institution_id = ANY($${params.length})`; }
+    const n = Math.min(Math.max(Number(limit) || 500, 1), 2000);
+    const sql = `
+      SELECT i.id, i.ref, i.external_id, i.target, i.severity, i.status, i.rule, i.summary,
+             i.institution_id, i.created_at, inst.name AS institution_name, inst.slug AS institution_slug
+      FROM incidents i JOIN institutions inst ON inst.id = i.institution_id
+      WHERE ${where}
+      ORDER BY i.created_at DESC
+      LIMIT ${n}`;
+    return (await this.db.query(sql, params)).rows;
+  }
+
   // Prior incidents on the same asset OR the same rule (excluding this one) — the agent's "is this a
   // recurring pattern?" read-tool. Tenant-scoped; capped.
   async relatedIncidents(institutionId, { target = null, rule = null, excludeId = null, limit = 10 } = {}) {

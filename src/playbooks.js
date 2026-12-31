@@ -40,6 +40,17 @@ export const PLAYBOOKS = Object.freeze({
       { action: "disable_account", title: "Disable the compromised user account", autoSafe: false },
     ],
   },
+  account_compromise: {
+    key: "account_compromise", name: "Account-compromise (ITDR) response", version: 1,
+    description: "Lock down a compromised IDENTITY on the identity plane — revoke its active access, reset credentials, and force re-enrolment. Each step is governed, gated, and signed.",
+    steps: [
+      { action: "disable_account", title: "Disable the compromised account", autoSafe: false },
+      { action: "revoke_sessions", title: "Revoke all active sessions & refresh tokens", autoSafe: false },
+      { action: "force_password_reset", title: "Force a password reset", autoSafe: false },
+      { action: "require_step_up_mfa", title: "Require MFA re-enrolment / step-up on next sign-in", autoSafe: false },
+      { action: "notify_user", title: "Notify the affected user (read-only)", autoSafe: true },
+    ],
+  },
   data_exfiltration: {
     key: "data_exfiltration", name: "Data-exfiltration response", version: 1,
     description: "Cut off an in-progress data exfiltration to an unsanctioned destination.",

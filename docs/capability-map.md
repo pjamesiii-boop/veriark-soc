@@ -79,7 +79,7 @@ _Last graded: 2026-12-30, at commit after per-engagement SLA windows (`7278685`)
 | E1 | Multi-tenancy + RLS (app predicates + DB RLS, verified) | ✅ | migrations 004–007, verified behaviorally |
 | E2 | Health/liveness probe | ✅ | `GET /healthz` |
 | E3 | Post-quantum crypto-agility (dual-sign evidence, algorithm agility) | ✅ | every evidence package's SHA-256 hash is HYBRID-signed — classical **Ed25519** + post-quantum **ML-DSA-65** (NIST FIPS 204) — by a crypto-agility layer (`src/crypto.js`) that records the algorithm so verification dispatches on it and schemes rotate without breaking old evidence (SLH-DSA/ML-DSA-87/FN-DSA are a registry change). Signatures are ADDITIVE (outside the hashed content; the digest + ledger anchor are untouched; unsigned evidence stays valid). Wired into incident, playbook-step, and AI-investigation evidence. Public keys served at **`/api/evidence-keys`** (+ `/.well-known/`) so anyone verifies **offline**. Key seam: env-provisioned (`VERIARK_SIGNING_*`, stable identity) or ephemeral demo key, honestly labelled; `bin/gen-signing-keys.js` provisions. Requires Node ≥24.6/OpenSSL ≥3.5 (prod image bumped to `node:24-slim`); degrades to classical-only + says so on an older runtime. UI: "🛡 Post-quantum · ML-DSA-65 ✓" badge + offline-verify. 129 tests. |
-| E4 | ITDR (identity threat detection & response), governed-native | ⛔ | **frontier** |
+| E4 | ITDR (identity threat detection & response), governed-native | ✅ | the **identity plane** is first-class: every detection rule is tagged `plane` (identity/network/data) + `subjectKind` (account/source/host/destination) + a **MITRE ATT&CK** technique; two modern identity detections added — **MFA push-bombing** (T1621) and **privilege escalation / account manipulation** (T1098) — on the existing deterministic correlation engine. An **identity lens** (`GET /api/identities`, `src/itdr.js`) groups identity-plane incidents by subject (account vs credential-source) into ranked per-identity risk (max severity · open/total · threat list w/ technique · last-seen), tenant-scoped, derived from `external_id` (no new column). Governed **response** = the `account_compromise` ITDR playbook (disable → revoke sessions → force reset → re-MFA → notify) — each consequential step runs the SAME gated → anchored → **E3 post-quantum-signed** spine. Operator "🪪 Identity" view + identity chip in the triage queue; honest framing (deterministic correlation, not behavioural ML/UEBA). **Scoped out (named next):** reflexive operator-plane ITDR (watching the SOC's own operators). 137 tests. |
 | E5 | CTEM / ASM / continuous exposure & vulnerability management, governed-native | ⛔ | **frontier** — confirmed absent (no CVE/scanner/exposure) |
 | E6 | In-app usage metering / billing surface | ⛔ | Raptor governs spend upstream; no in-app SOC billing view |
 
@@ -105,7 +105,7 @@ _Last graded: 2026-12-30, at commit after per-engagement SLA windows (`7278685`)
 **Tier 4 — Frontier leapfrog (best-in-class, the differentiation):**
 10. ~~B7 Governed agentic SOC~~ ✅ shipped 2026-12-30 — the AI investigates under the gate; it recommends, the human disposes
 11. ~~E3 Post-quantum crypto-agility~~ ✅ shipped 2026-12-31 — hybrid Ed25519+ML-DSA-65 signed evidence, offline-verifiable, algorithm-agile
-12. E4 ITDR · E5 CTEM/ASM — governed-native
+12. ~~E4 ITDR~~ ✅ shipped 2026-12-31 — identity plane first-class: detections (incl. MFA-bombing, priv-esc), identity lens, governed account-compromise response · **E5 CTEM/ASM** ← next
 
 **Deliberately deferred (named, not dropped):** A3 real containment connectors (vendor-neutral,
 customer-driven at engagement time); SLA per-engagement follow-up (partial-contract pinning);
@@ -204,3 +204,26 @@ the choice is re-opened on the merits, not defended by inertia.
 - **SHA-256 content digest** (quantum-safe enough for integrity — Grover leaves ~128-bit preimage). *Sunset
   when* a standard/client requires SHA-384+ or SHA-3 for margin. Trigger ⇒ the `digest()` alg is already
   tagged, so new evidence records the new algorithm; old evidence verifies under `sha-256`.
+
+### Sunset criteria — E4 ITDR (`src/itdr.js`, `src/rules.js`)
+
+- **Deterministic threshold correlation for identity detection** (count/distinct over a window — not UEBA /
+  behavioural baselining). *Sunset when* clients need anomaly detection that fixed thresholds can't express
+  (e.g. per-user behavioural baselines, peer-group analytics). Trigger ⇒ add a behavioural/UEBA detector as
+  a NEW detection source feeding the same governed incident pipeline — never relabel the threshold rules as
+  "behavioural" (that's the overclaim the honest-framing line guards against).
+- **Plane/identity DERIVED from `external_id`** (no column; the identity lens parses `ruleKey:entity:bucket`).
+  *Sunset when* non-detection incidents need identity attribution, or the derivation gets hot at scale.
+  Trigger ⇒ persist `plane` + `identity` columns (migration) and index them, rather than parsing on read.
+- **Identity lens read-cap (500 rows) + single-process grouping.** *Sunset when* a tenant's identity-plane
+  volume exceeds the cap (the lens would silently truncate). Trigger ⇒ push grouping into SQL (GROUP BY the
+  parsed subject) with pagination; surface a truncation signal meanwhile.
+- **Client-plane ITDR only — reflexive operator-ITDR not yet built** (the governed-native angle: the SOC
+  watching its OWN operators' identity plane — impossible-travel / privilege-change / brute-force on operator
+  accounts, from the audit log + login throttle + sessions). *Sunset (build it) when* the operator surface
+  grows (more analysts / external access) — the signal already exists (audit `role_change`/`operator_login`,
+  `loginAttempts`, `analyst_sessions`); it's a focused next increment, deliberately scoped out of E4 v1.
+- **Identity response via the shared playbook/act() seam** (vendor-neutral; inert `ProcuredSensor` until an
+  IdP connector is wired, like endpoint response). *Sunset when* a real IdP (Okta/Entra) is procured ⇒ wire
+  the connector so disable/revoke/reset/step-up hit the live directory; until then it's MockSensor-simulated,
+  honestly labelled.

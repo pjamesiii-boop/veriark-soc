@@ -306,6 +306,29 @@
   .signote{margin-top:9px;font-size:12px;color:var(--muted);line-height:1.5}
   .signote a{color:#9cc2ff}
   .sigwarn{margin-top:9px;font-size:12px;color:#ffb3bd;background:rgba(255,93,108,.1);border:1px solid rgba(255,93,108,.4);border-radius:8px;padding:8px 11px;line-height:1.5}
+  /* E4 — ITDR identity lens */
+  .idwrap{padding:18px 22px}
+  .idhead{display:flex;align-items:baseline;gap:12px;margin-bottom:10px}.idhead h3{margin:0;font-size:16px}
+  .idintro{color:var(--muted);font-size:12.5px;line-height:1.55;max-width:84ch;margin-bottom:16px}
+  .idlist{display:flex;flex-direction:column;gap:12px}
+  .idcard{background:var(--panel);border:1px solid var(--line);border-radius:var(--r-lg);padding:14px 16px}
+  .idcard.atrisk{border-color:rgba(255,93,108,.4)}
+  .idcard-head{display:flex;justify-content:space-between;align-items:center;gap:16px;flex-wrap:wrap}
+  .idsubj{display:flex;align-items:center;gap:11px}.idicon{font-size:20px}
+  .idsubject{font-size:14px;color:var(--ink);font-weight:600}
+  .idkind{font-size:11.5px;color:var(--faint);margin-top:2px}
+  .idmeta{display:flex;align-items:center;gap:10px}.idcount{font-size:11px;color:var(--muted);white-space:nowrap}
+  .idthreats{margin-top:12px;display:flex;flex-direction:column;gap:6px}
+  .idthreat{display:grid;grid-template-columns:8px 1fr auto;gap:10px;align-items:center;padding:8px 11px;background:var(--panel2);border:1px solid var(--line);border-radius:8px}
+  .idthreat.closed{opacity:.6}
+  .idt-sev{width:8px;height:8px;border-radius:50%}.idt-sev.critical{background:var(--red)}.idt-sev.high{background:var(--amber)}.idt-sev.medium{background:var(--blue)}.idt-sev.low{background:var(--faint)}
+  .idt-main{min-width:0}.idt-sub{font-size:11px;color:var(--faint);margin-top:2px}
+  .idt-sev-lbl{font-size:10.5px;text-transform:uppercase;letter-spacing:.04em;color:var(--muted)}
+  .linkish{background:none;border:0;color:#9cc2ff;font:inherit;font-size:13px;font-weight:600;cursor:pointer;padding:0;text-align:left}
+  .linkish:hover{text-decoration:underline}
+  .mitre{font-size:10.5px;font-family:ui-monospace,Menlo,monospace;color:#c7b3ff;border:1px solid rgba(150,120,255,.4);border-radius:5px;padding:1px 6px;margin-left:8px;white-space:nowrap}
+  .idactions{margin-top:12px;display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+  .idhint{font-size:11px;color:var(--faint)}
   .detcov{margin-top:18px;padding:16px 18px;background:var(--panel);border:1px solid var(--line);border-radius:var(--r-lg)}
   .detgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:12px;margin-top:12px}
   .detrule{border:1px solid var(--line);border-radius:10px;padding:12px 14px}
@@ -387,6 +410,7 @@
     <button class="btn" id="onboardBtn" hidden>＋ Onboard client</button>
     <button class="btn" id="teamBtn" hidden>👥 Team</button>
     <button class="btn" id="auditBtn" hidden>🛡 Audit</button>
+    <button class="btn" id="identityBtn">🪪 Identity</button>
     <button class="btn" id="eventsBtn">🔎 Events</button>
     <button class="btn" id="metricsBtn">📊 Metrics</button>
     <button class="btn" id="simAttack">⚡ Simulate attack</button>

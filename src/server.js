@@ -27,7 +27,8 @@ import { IncidentStore } from "./store.js";
 import { slaState, SLA_MINUTES, validSlaWindows } from "./sla.js";
 import { normalize as normalizeAlert } from "./normalize.js";
 import { extractIocs } from "./ioc.js";
-import { rulesForEventType, detectKey, detectionCatalogue, getRule, parseDetectKey } from "./rules.js";
+import { rulesForEventType, detectKey, detectionCatalogue, getRule, parseDetectKey, identityRuleKeys } from "./rules.js";
+import { buildIdentityLens } from "./itdr.js";
 import { MockIntelProvider, ProcuredIntelProvider, enrichIndicators } from "./intel.js";
 import { Notifier, alertPayload, webhookBlockedReason } from "./notify.js";
 import { buildReport, renderReportHTML } from "./report.js";
@@ -205,7 +206,16 @@ function rowToView(row) {
     sla: { dueAt: row.sla_due_at, state: slaState(row) },
     enrichment: row.enrichment ?? null,
     escalated: Boolean(row.escalated_at),
+    plane: planeOf(row), // E4 — identity|network|data (derived from the detection rule), or null
   };
+}
+
+// Derive a detection incident's threat plane from its rule (via external_id). null for non-detection alerts.
+function planeOf(row) {
+  if (row.source !== "veriark-detection") return null;
+  const parsed = parseDetectKey(row.external_id);
+  const rule = parsed && getRule(parsed.ruleKey);
+  return rule ? rule.plane : null;
 }
 
 function rowToState(row) {
@@ -786,6 +796,14 @@ const server = http.createServer(async (req, res) => {
       });
     }
 
+    // E4 — ITDR identity lens: identity-plane threats grouped by subject (account/source), ranked by risk.
+    // Tenant-scoped (scopeIds in the query). The governed response is the account_compromise playbook,
+    // runnable on the underlying incident (same gated + anchored + signed spine).
+    if (req.method === "GET" && p === "/api/identities") {
+      const rows = await store.identityIncidents({ scopeIds: analyst.scopeIds, ruleKeys: identityRuleKeys() });
+      return sendJSON(res, 200, { identities: buildIdentityLens(rows), responsePlaybook: "account_compromise" });
+    }
+
     // Operational SLA/metrics dashboard — aggregated over all incidents (or one client via ?slug=).
     if (req.method === "GET" && p === "/api/metrics") {
       const slug = url.searchParams.get("slug");
@@ -1261,10 +1279,18 @@ const server = http.createServer(async (req, res) => {
       const inst = await store.getInstitutionBySlug(m[1]);
       if (!inst) return sendJSON(res, 404, { error: `unknown institution "${m[1]}"` });
       const ip = `203.0.113.${1 + (Date.now() % 250)}`; // TEST-NET; varies per run so each sim is its own entity
-      const events = Array.from({ length: 14 }, (_, k) => ({ eventType: "auth_failure", data: { source_ip: ip, actor: `user${k % 4}` } }));
+      const acct = `user${Date.now() % 1000}@${inst.slug}`; // the account under identity attack this run
+      const events = [
+        // network/credential: a brute-force burst from one source (source-subject)
+        ...Array.from({ length: 14 }, (_, k) => ({ eventType: "auth_failure", data: { source_ip: ip, actor: `user${k % 4}` } })),
+        // E4 identity plane: an account-takeover attempt — MFA push-bombing then impossible travel
+        ...Array.from({ length: 7 }, () => ({ eventType: "mfa_challenge", data: { actor: acct } })),
+        { eventType: "auth_success", data: { actor: acct, country: "US" } },
+        { eventType: "auth_success", data: { actor: acct, country: "RU" } },
+      ];
       const inserted = await store.insertEvents(inst.id, events);
       const raised = await runDetection(inst, inserted);
-      await store.logAccess({ institutionId: inst.id, actorKind: "analyst", actor: analyst.username, action: "simulate_attack", detail: `${events.length} auth_failure events from ${ip}` }).catch(() => {});
+      await store.logAccess({ institutionId: inst.id, actorKind: "analyst", actor: analyst.username, action: "simulate_attack", detail: `${events.length} events — credential attack from ${ip} + identity attack on ${acct}` }).catch(() => {});
       return sendJSON(res, 201, { ingested: inserted.length, detections: raised.map((r) => ({ ref: r.ref, summary: r.summary })) });
     }
 

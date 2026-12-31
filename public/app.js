@@ -15,6 +15,7 @@ let eventsOpen = false;  // the event-search surface is showing
 let eventsCtx = null;    // pivot context { incidentRef, rule, entity } when viewing a detection's triggering events
 let eventsState = { filters: {}, nextCursor: null, rows: [] }; // event-search paging state
 let teamOpen = false;    // the team/RBAC + on-call admin is showing (lead only)
+let identityOpen = false; // the ITDR identity lens is showing (E4)
 
 async function api(method, path, body) {
   const r = await fetch(path, { method, credentials: "same-origin", headers: { "content-type": "application/json" }, body: body ? JSON.stringify(body) : undefined });
@@ -45,13 +46,14 @@ async function boot() {
   if (!cfg.live) live.style.filter = "grayscale(.5)";
 
   await loadInstitutions("__all__");
-  $("#inst").onchange = () => { currentSlug = $("#inst").value; selected = null; metricsOpen = false; onboardState = null; auditOpen = false; eventsOpen = false; eventsCtx = null; teamOpen = false; refresh(); };
+  $("#inst").onchange = () => { currentSlug = $("#inst").value; selected = null; metricsOpen = false; onboardState = null; auditOpen = false; eventsOpen = false; eventsCtx = null; teamOpen = false; identityOpen = false; refresh(); };
 
   const ro = (await api("GET", "/api/analysts")).body;
   roster = ro.analysts || [];
   rosterById = Object.fromEntries(roster.map((a) => [a.id, a.displayName || a.display_name || a.username]));
 
-  const clearModes = () => { metricsOpen = false; onboardState = null; auditOpen = false; eventsOpen = false; eventsCtx = null; teamOpen = false; };
+  const clearModes = () => { metricsOpen = false; onboardState = null; auditOpen = false; eventsOpen = false; eventsCtx = null; teamOpen = false; identityOpen = false; };
+  $("#identityBtn").onclick = () => { clearModes(); identityOpen = true; selected = null; renderQueue(); renderIdentity(); };
   $("#eventsBtn").onclick = () => { clearModes(); eventsOpen = true; selected = null; renderQueue(); renderEvents(); };
   $("#metricsBtn").onclick = () => { clearModes(); metricsOpen = true; selected = null; renderQueue(); renderMetrics(); };
   // viewer is read-only: hide the mutating demo/action controls (the server also enforces this).
@@ -115,6 +117,7 @@ async function refresh() {
   $("#queueHead").textContent = `Triage queue — ${scope}${held ? ` · ${held} awaiting approval` : ""}${trunc}`;
   renderQueue();
   if (onboardState) renderOnboard(false);
+  else if (identityOpen) renderIdentity();
   else if (teamOpen) renderTeam();
   else if (eventsOpen) renderEvents();
   else if (auditOpen) renderAudit();
@@ -149,6 +152,8 @@ const STATUS = {
 };
 function sourceLabel(s) { return ({ crowdstrike: "CrowdStrike Falcon", generic: "Direct / webhook", "veriark-detection": "Veriark detection rule" })[s] || s || "—"; }
 function detectChip(i) { return i.incident && i.incident.source === "veriark-detection" ? `<span class="dchip">⬡ detection</span>` : ""; }
+// E4: mark identity-plane incidents so the identity threat surface is visible in the main triage queue.
+function planeChip(i) { return i.plane === "identity" ? `<span class="dchip" style="color:#c7b3ff;border-color:rgba(150,120,255,.45);background:rgba(150,120,255,.12)">🪪 identity</span>` : ""; }
 // C9: a held incident that breached SLA with no resolution is auto-escalated to on-call — surface it loudly.
 function escChip(i) { return i.escalated ? `<span class="dchip esc" title="Auto-escalated: held past SLA">⬆ escalated</span>` : ""; }
 // C8: a viewer has read-only access. The server enforces this; the UI just doesn't show dead action controls.
@@ -240,10 +245,10 @@ function renderQueue() {
       <span class="sev ${esc(i.incident.severity)}" aria-hidden="true"></span>
       <div><div class="t">${esc(i.incident.summary)}</div>
         <div class="m"><b class="client">${esc(i.institution ? i.institution.name : "")}</b> · ${esc(i.ref)} · ${esc(i.incident.target)} · ${esc(i.incident.severity)}${i.assignedAnalystId ? ` · <span class="assignee">${esc(rosterById[i.assignedAnalystId] || "assigned")}</span>` : ""}</div></div>
-      <div class="r">${badge(i.status)}${slaChip(i.sla)}${escChip(i)}${detectChip(i)}${intelChip(i.enrichment)}</div>
+      <div class="r">${badge(i.status)}${slaChip(i.sla)}${escChip(i)}${planeChip(i)}${detectChip(i)}${intelChip(i.enrichment)}</div>
     </div>`).join("");
   for (const el of list.querySelectorAll(".inc")) {
-    const open = () => { metricsOpen = false; onboardState = null; auditOpen = false; eventsOpen = false; eventsCtx = null; teamOpen = false; selected = el.dataset.id; renderQueue(); renderDetail(incidents.find((i) => i.id === selected)); };
+    const open = () => { metricsOpen = false; onboardState = null; auditOpen = false; eventsOpen = false; eventsCtx = null; teamOpen = false; identityOpen = false; selected = el.dataset.id; renderQueue(); renderDetail(incidents.find((i) => i.id === selected)); };
     el.onclick = open;
     el.onkeydown = (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); open(); } };
   }
@@ -1181,6 +1186,69 @@ async function renderTeam() {
     if (r.body.error) { showError(r.body.error); return renderTeam(); }
     renderTeam();
   };
+}
+
+// ---- E4: ITDR identity lens — identity-plane threats grouped by subject, with governed response ----
+const SUBJECT_META = {
+  account: { icon: "🪪", label: "Account", hint: "a user identity under threat" },
+  source: { icon: "🌐", label: "Credential-attack source", hint: "an IP mounting a credential attack" },
+};
+const sevPill = (s) => `<span class="dispo d-${s === "critical" || s === "high" ? "contain" : s === "medium" ? "monitor" : "inconclusive"}" style="font-size:11px;padding:3px 9px">${esc(String(s).toUpperCase())}</span>`;
+
+async function renderIdentity() {
+  const el = $("#detail");
+  el.innerHTML = `<div class="idwrap"><div class="idhead"><h3>Identity threats · ITDR</h3></div><div class="note muted">Loading the identity plane…</div></div>`;
+  const d = (await api("GET", "/api/identities")).body;
+  const ids = d.identities || [];
+  const intro = `<div class="idintro">Threats on the <b>identity plane</b> — accounts and credential sources at risk — grouped by identity. Detection is deterministic correlation (not behavioural ML). The governed response locks a compromised account down (disable → revoke sessions → reset → re-MFA), each step human-gated, anchored, and post-quantum-signed.</div>`;
+
+  if (!ids.length) {
+    el.innerHTML = `<div class="idwrap"><div class="idhead"><h3>Identity threats · ITDR</h3></div>${intro}
+      <div class="investempty"><div class="ie-ic">🪪</div><div>No identity threats right now. Identity-plane detections — impossible travel, MFA push-bombing, password spray, privilege escalation, credential attack — will surface at-risk identities here, ranked by risk.</div></div></div>`;
+    return;
+  }
+
+  const cards = ids.map((it, n) => {
+    const meta = SUBJECT_META[it.subjectKind] || { icon: "•", label: it.subjectKind };
+    const threats = it.threats.map((t) => `
+      <div class="idthreat ${t.open ? "" : "closed"}">
+        <span class="idt-sev ${t.severity}"></span>
+        <div class="idt-main"><button class="linkish" data-open-inc="${esc(t.incidentId)}" data-slug="${esc(t.slug)}">${esc(t.name)}</button>
+          <span class="mitre" title="MITRE ATT&CK technique">${esc(t.mitre || "")}</span>
+          <div class="idt-sub">${esc(t.client || "")} · ${esc(t.ref)} · ${esc(t.open ? "open" : t.status)}</div></div>
+        <span class="idt-sev-lbl">${esc(t.severity)}</span>
+      </div>`).join("");
+    const respond = it.subjectKind === "account" && it.openCount > 0
+      ? `<button class="btn primary sm" data-respond="${esc(it.threats.find((t) => t.open).incidentId)}" data-slug="${esc(it.threats.find((t) => t.open).slug)}">🛡 Govern response →</button>`
+      : "";
+    return `<div class="idcard ${it.openCount > 0 ? "atrisk" : ""}">
+      <div class="idcard-head">
+        <div class="idsubj"><span class="idicon">${meta.icon}</span><div><div class="idsubject mono">${esc(it.subject)}</div><div class="idkind">${esc(meta.label)}${it.clients.length ? " · " + esc(it.clients.join(", ")) : ""}</div></div></div>
+        <div class="idmeta">${sevPill(it.maxSeverity)}<span class="idcount">${it.openCount} open · ${it.threatCount} total</span></div>
+      </div>
+      <div class="idthreats">${threats}</div>
+      ${respond ? `<div class="idactions">${respond}<span class="idhint">The account-compromise playbook runs on the incident — each step gated + signed.</span></div>` : ""}
+    </div>`;
+  }).join("");
+
+  el.innerHTML = `<div class="idwrap">
+    <div class="idhead"><h3>Identity threats · ITDR</h3><span style="font-size:12px;color:var(--faint)">${ids.length} identit${ids.length === 1 ? "y" : "ies"} with identity-plane signal</span></div>
+    ${intro}
+    <div class="idlist">${cards}</div>
+  </div>`;
+
+  for (const b of el.querySelectorAll("[data-open-inc], [data-respond]")) {
+    b.onclick = () => openIdentityIncident(b.dataset.slug, b.dataset.openInc || b.dataset.respond);
+  }
+}
+
+// Navigate from an identity threat to its incident (where the governed account_compromise playbook runs).
+async function openIdentityIncident(slug, incidentId) {
+  if (!slug || !incidentId) return;
+  currentSlug = slug; const sel = $("#inst"); if (sel) sel.value = slug;
+  identityOpen = false; metricsOpen = false; auditOpen = false; eventsOpen = false; onboardState = null; teamOpen = false; eventsCtx = null;
+  selected = incidentId;
+  await refresh();
 }
 
 // ---- A6: event search + detection→events pivot ----
