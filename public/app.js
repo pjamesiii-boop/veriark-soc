@@ -348,6 +348,7 @@ function renderDetail(i) {
     </div>
     ${intelCard(i)}
     ${govCard(i)}
+    <div id="investigateSection"></div>
     ${action}
     <div id="pbSection"></div>
     ${caseCard(i)}`;
@@ -394,6 +395,142 @@ function renderDetail(i) {
   loadNotes(i);
   loadAlerts(i);
   loadPlaybooks(i);
+  loadInvestigations(i);
+}
+
+// ---- B7: governed agentic SOC — the AI investigation panel (watchable; AI recommends, human decides) ----
+// Human meaning for each disposition (never render the raw enum) + its intent color.
+const DISPO = {
+  contain: { label: "Recommends containment", cls: "d-contain", hint: "The AI judges this a real threat — review and approve the containment above, or decline." },
+  monitor: { label: "Recommends monitoring", cls: "d-monitor", hint: "Not enough to contain. Keep watching; revisit if the signal recurs." },
+  dismiss_false_positive: { label: "Likely a false positive", cls: "d-dismiss", hint: "The AI found no real threat. You can decline containment with context." },
+  run_playbook: { label: "Recommends a playbook", cls: "d-playbook", hint: "A codified response playbook fits this incident — run it from the playbooks below." },
+  inconclusive: { label: "Inconclusive", cls: "d-inconclusive", hint: "The AI could not reach a confident verdict. Investigate manually." },
+};
+const TOOL_LABEL = {
+  get_enrichment: "Checked threat intelligence", get_triggering_events: "Reviewed the triggering events",
+  search_events: "Searched the event store", find_related_incidents: "Looked for related incidents",
+  get_case_notes: "Read the analyst notes",
+};
+const confBand = (c) => c >= 0.75 ? "high" : c >= 0.5 ? "moderate" : c > 0 ? "low" : "none";
+
+async function loadInvestigations(i) {
+  const el = $("#investigateSection"); if (!el) return;
+  const d = (await api("GET", `/api/institutions/${i.institution.slug}/incidents/${i.id}/investigations`)).body;
+  renderInvestigate(i, d.investigations || [], { agentLive: d.agentLive, reasoner: d.reasoner });
+}
+
+function reasonerLabelHuman(reasoner, agentLive) {
+  // Honest framing (USER-GRADE Pillar 5): say plainly whether a real model ran or the simulated analyst did.
+  if (!reasoner || reasoner === "stub") return { text: "Simulated analyst — no live model connected", live: false };
+  return { text: `Live AI analyst (${esc(reasoner.replace(/^anthropic:/, ""))})`, live: true };
+}
+
+function renderInvestigate(i, runs, meta) {
+  const el = $("#investigateSection"); if (!el) return;
+  const latest = runs[0] || null;
+  const rl = reasonerLabelHuman(meta.reasoner, meta.agentLive);
+  const canRun = !readOnly();
+
+  // Header + run control. Orientation (Pillar 1): one line on what this is + the sovereignty frame.
+  const runBtn = canRun
+    ? `<button class="btn primary" id="runInvestigate">🤖 ${latest ? "Re-investigate" : "Investigate with AI"}</button>`
+    : `<span class="muted" style="font-size:12px">Read-only — ask a responder to run an AI investigation.</span>`;
+  const head = `<div class="card agentcard"><div class="agenthead">
+      <div><h3>AI investigation</h3>
+      <div class="agentsub">A governed AI analyst investigates this incident <b>read-only</b> — it recommends, <b>you decide</b>. Every source it reads is recorded and its reasoning is sealed to the ledger. It cannot act.</div></div>
+      <div class="agentctl">${runBtn}</div></div>
+      <div class="reasonerline ${rl.live ? "live" : "sim"}">${rl.live ? "●" : "○"} ${esc(rl.text)}</div>
+      <div id="investBody">${latest ? investigationBody(latest) : investigationEmpty()}</div>
+      ${runs.length > 1 ? `<div class="agentprior">${runs.length - 1} earlier investigation${runs.length - 1 === 1 ? "" : "s"} on record</div>` : ""}
+    </div>`;
+  el.innerHTML = head;
+
+  const btn = $("#runInvestigate");
+  if (btn) btn.onclick = async () => {
+    btn.disabled = true;
+    runningState();
+    const r = await api("POST", `/api/institutions/${i.institution.slug}/incidents/${i.id}/investigations`);
+    if (r.status === 201 && r.body.investigation) {
+      await playInvestigation(r.body.investigation);   // the gasp: replay the AI's real steps, then the verdict
+      loadInvestigations(i);                            // settle to the persisted view
+    } else {
+      $("#investBody").innerHTML = `<div class="gatenote">${esc(r.body.error || "Investigation could not run.")}</div>`;
+      btn.disabled = false;
+    }
+  };
+}
+
+// Guided empty state (Pillar 6): orient + the single action, never a blank.
+function investigationEmpty() {
+  return `<div class="investempty">
+    <div class="ie-ic">🧭</div>
+    <div>No AI investigation yet. Run one to get a recorded, governed triage assessment — what happened, how confident, and a recommended disposition you can act on.</div>
+  </div>`;
+}
+
+function runningState() {
+  const b = $("#investBody"); if (!b) return;
+  b.innerHTML = `<div class="investrun"><span class="spin" aria-hidden="true"></span> <span>AI analyst investigating — reading the evidence under governance…</span></div>`;
+}
+
+// Show-don't-narrate: reveal the agent's ACTUAL recorded reads one by one, then land the verdict.
+async function playInvestigation(inv) {
+  const b = $("#investBody"); if (!b) return;
+  const steps = inv.toolCalls || [];
+  b.innerHTML = `<div class="investsteps" id="investSteps"></div>`;
+  const host = $("#investSteps");
+  for (const s of steps) {
+    const line = document.createElement("div");
+    line.className = "stepline";
+    line.innerHTML = `<span class="st-ic">🔎</span><span class="st-l">${esc(TOOL_LABEL[s.tool] || s.tool)}</span><span class="st-r">${esc(s.resultSummary || "")}</span>`;
+    host.appendChild(line);
+    requestAnimationFrame(() => line.classList.add("in"));
+    await new Promise((r) => setTimeout(r, prefersReducedMotion() ? 0 : 420));
+  }
+  await new Promise((r) => setTimeout(r, prefersReducedMotion() ? 0 : 260));
+  b.innerHTML = investigationBody(inv, { flash: true });
+}
+
+function prefersReducedMotion() { return window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches; }
+
+function investigationBody(inv, { flash = false } = {}) {
+  const a = inv.assessment || {};
+  const dispo = DISPO[a.disposition] || DISPO.inconclusive;
+  const c = inv.confidence == null ? 0 : inv.confidence;
+  const pct = Math.round(c * 100);
+  const band = confBand(c);
+  const seal = inv.evidence && inv.evidence.anchored
+    ? `<span class="sealed">🔒 Reasoning sealed to the ledger · <span class="mono">${esc((inv.evidence.hash || "").slice(0, 16))}…</span></span>`
+    : `<span class="notsealed">Not sealed — ${esc(inv.evidence?.anchorNote || "no live ledger")}</span>`;
+  const steps = (inv.toolCalls || []).map((s) =>
+    `<li><span class="st-ic">🔎</span><span class="st-l">${esc(TOOL_LABEL[s.tool] || s.tool)}</span><span class="st-r">${esc(s.resultSummary || "")}</span></li>`).join("");
+  const timeline = (a.timeline || []).length
+    ? `<div class="invsub">Timeline</div><ul class="invtl">${a.timeline.map((t) => `<li>${esc(t)}</li>`).join("")}</ul>` : "";
+  const scopeBits = [...(a.scope?.assets || []).map((x) => `<span class="scopetag asset">${esc(x)}</span>`), ...(a.scope?.entities || []).map((x) => `<span class="scopetag ent">${esc(x)}</span>`)].join("");
+  const scope = scopeBits ? `<div class="invsub">Scope</div><div class="scoperow">${scopeBits}</div>` : "";
+
+  return `<div class="investverdict ${flash ? "flash" : ""}">
+    <div class="verdicttop">
+      <span class="dispo ${dispo.cls}">${esc(dispo.label)}</span>
+      <div class="confwrap" title="How confident the AI is in this verdict">
+        <div class="confbar conf-${band}"><span style="width:${pct}%"></span></div>
+        <span class="conflbl">${pct}% confidence · ${band}</span>
+      </div>
+    </div>
+    <div class="verdictsum">${esc(a.summary || "")}</div>
+    <div class="invsub">What the AI examined <span class="invsubnote">— every source recorded</span></div>
+    <ul class="invsteps">${steps || `<li class="muted">No sources were read.</li>`}</ul>
+    ${timeline}
+    ${scope}
+    <div class="invsub">Reasoning</div>
+    <div class="invrationale">${esc(a.rationale || "")}</div>
+    <div class="sovereign">
+      <div class="sov-ic">⚖️</div>
+      <div><b>This is a recommendation — nothing has run.</b> ${esc(dispo.hint)} The AI is read-only; it cannot contain, isolate, or act. You stay the decision-maker.</div>
+    </div>
+    <div class="invfoot">${seal}</div>
+  </div>`;
 }
 
 // ---- governed response playbooks (SOAR) on the incident detail ----
@@ -894,6 +1031,8 @@ const AUDIT_LABEL = {
   institution_created: "Onboarded client", institution_offboarded: "Offboarded client",
   client_user_created: "Created client login", engagement_set: "Updated engagement",
   alert: "Alert sent", purge: "Retention purge", listed: "Viewed incidents", viewed_report: "Viewed report",
+  scope_change: "Changed client scope", on_call_set: "Set on-call", incident_routed: "Routed to on-call",
+  incident_escalated: "Escalated (SLA)", ai_investigation: "AI investigation", ai_investigation_denied: "AI investigation blocked",
 };
 const auditLabel = (a) => AUDIT_LABEL[a] || a;
 const GLOBAL_ACTIONS = ["operator_login", "operator_logout", "role_change"];

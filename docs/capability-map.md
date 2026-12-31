@@ -46,7 +46,7 @@ _Last graded: 2026-12-30, at commit after per-engagement SLA windows (`7278685`)
 | B4 | Recomputable SHA-256 evidence package, ledger-anchored | ✅ | `evidence.js`, `report.js`, anchor-or-refuse |
 | B5 | QA sign-off / separation of duties (approver ≠ QA) | ✅ | qa route, `canQA` |
 | B6 | SOAR / governed multi-step playbooks (codified, gated response sequences) | ✅ | versioned playbook library; a run is a step sequence where EACH consequential step is independently Raptor-authorized → human-gated (earned-autonomy ladder) → executed → evidence-anchored; auto-safe steps auto-run (still evidenced); per-run mutex + at-most-once step claim; stepper UI (migration 013) |
-| B7 | Governed agentic SOC (AI triage/investigation under the gate + evidence spine) | ⛔ | **frontier leapfrog** — no autonomous investigation yet |
+| B7 | Governed agentic SOC (AI triage/investigation under the gate + evidence spine) | ✅ | an AI **Investigator** (`investigator.js`) triages an incident under the full governance spine: Raptor-authorized (`soc.investigate`, deny-by-default — the AI's reasoning is itself governed), a BOUNDED loop over READ-ONLY tools (`buildInvestigatorTools`: enrichment, triggering-events, event-search, related-incidents, case-notes) with every call budget-counted + recorded, a structured triage verdict (disposition + calibrated confidence + rationale), the whole reasoning sealed as a recomputable SHA-256 evidence package anchored to the ledger (tamper-evident AI analysis), and — the load-bearing invariant — it has **no sensor and no action path: it cannot act**; its recommendation pre-fills the existing human gate. Reasoner seam: `StubReasoner` (deterministic, offline, "simulated analyst") + `AnthropicReasoner` (live Claude tool-use loop on `ANTHROPIC_API_KEY`, prompt-cached). Watchable operator panel (reveal the reads → verdict → seal) with human-sovereignty framing; INSERT-only immutable `investigations` table (migration 017, RLS tenant-scoped). 118 tests. |
 
 ## C. Operations (actually running the SOC)
 
@@ -103,7 +103,7 @@ _Last graded: 2026-12-30, at commit after per-engagement SLA windows (`7278685`)
 9. ~~C8 RBAC depth · C9 ticketing/escalation/coverage~~ ✅ shipped 2026-12-30 — **Tier 3 complete**
 
 **Tier 4 — Frontier leapfrog (best-in-class, the differentiation):**
-10. B7 Governed agentic SOC
+10. ~~B7 Governed agentic SOC~~ ✅ shipped 2026-12-30 — the AI investigates under the gate; it recommends, the human disposes
 11. E3 Post-quantum crypto-agility
 12. E4 ITDR · E5 CTEM/ASM — governed-native
 
@@ -156,3 +156,27 @@ the choice is re-opened on the merits, not defended by inertia.
   engagement needs a role the monotonic ladder cannot express (e.g. "approve but never QA", or
   per-capability grants). Trigger ⇒ move to capability-based RBAC (a roles×permissions table) rather than
   widening the enum further.
+
+### Sunset criteria — B7 governed agentic SOC (migration 017)
+
+- **Reasoner stub** (`StubReasoner`, deterministic rule-based "simulated analyst"). *Sunset when*
+  `ANTHROPIC_API_KEY` is set in an environment — the live `AnthropicReasoner` replaces it there
+  automatically (`makeReasoner`). Testable: `process.env.ANTHROPIC_API_KEY` present ⇒ live. The stub remains
+  the honest offline/demo path; it is not removed, it is superseded per-environment.
+- **6-call read-tool budget** (`SOC_AGENT_TOOL_BUDGET`, hard ceiling in the Investigator wrapper). *Sunset
+  when* telemetry shows investigations hit the budget ceiling in >20% of runs (the agent is being starved)
+  OR conclude with `inconclusive` tied to budget-exhaustion >10%. Trigger ⇒ raise the budget and/or add a
+  depth-aware budget per tool class; re-measure.
+- **Synchronous investigation run** (the POST blocks until the agent finishes; fine at a live model's
+  few-second latency with prompt-caching). *Sunset when* p95 investigation latency > 20s or concurrent
+  investigations contend. Trigger ⇒ move to an async job (return a run id immediately, stream/poll the
+  result) and make the panel's reveal consume the live stream instead of replaying the recorded log.
+- **INSERT-only immutable `investigations`** (an analysis is sealed evidence; app role has SELECT/INSERT
+  only). *Sunset when* an investigation needs post-hoc human annotation (an analyst appends to the AI's
+  finding). Trigger ⇒ keep the AI analysis immutable and add a SEPARATE append-only annotations table
+  (mirroring evidence vs case_notes) — never make the analysis itself mutable.
+- **In-memory per-operator rate limit on POST /investigations** (`makeRateLimiter`, default 10/60s per
+  analyst — bounds aggregate metered model spend; closed the adversarial D7 gap). It is SINGLE-PROCESS.
+  *Sunset when* the app scales horizontally (>1 instance) — the per-process Map no longer bounds the fleet.
+  Trigger ⇒ move the window to a shared store (the Postgres already in use, or Redis) keyed by analyst, or
+  enforce at a gateway. Logged as the known limit of the single-instance control.

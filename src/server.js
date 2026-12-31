@@ -15,6 +15,9 @@ import { randomUUID } from "node:crypto";
 import { RaptorClient } from "./raptor.js";
 import { SOCEngine } from "./soc.js";
 import { PlaybookEngine } from "./playbook.js";
+import { Investigator } from "./investigator.js";
+import { makeReasoner } from "./reasoner.js";
+import { makeRateLimiter } from "./ratelimit.js";
 import { getPlaybook, playbookCatalogue } from "./playbooks.js";
 import { MockSensor, ProcuredSensor } from "./sensor.js";
 import { EvidencePackage } from "./evidence.js";
@@ -54,6 +57,15 @@ const gov = live ? new RaptorClient({ baseUrl, apiKey }) : new StubGov();
 const sensor = process.env.SOC_SENSOR === "procured" ? new ProcuredSensor() : new MockSensor();
 const eng = new SOCEngine({ gov, sensor, ledgerEnabled: live, product: "veriark-soc", operation });
 const pbEngine = new PlaybookEngine({ gov, sensor, ledgerEnabled: live, product: "veriark-soc" });
+// B7 — governed agentic SOC. The reasoner is the live Claude agent when ANTHROPIC_API_KEY is set, else the
+// honest deterministic stub ("simulated analyst"). The Investigator has NO sensor: it cannot act.
+const reasoner = makeReasoner();
+const investigator = new Investigator({ gov, reasoner, ledgerEnabled: live, product: "veriark-soc" });
+const agentLive = reasoner.label !== "stub";
+// Per-operator rate limit on AI investigations — bounds aggregate metered model spend (adversarial D7:
+// the per-run tool budget caps one investigation's cost, not how many an analyst can fire). Single-process;
+// distributed version is the B7 sunset.
+const investigationLimiter = makeRateLimiter({ max: Number(process.env.SOC_AGENT_RATE_MAX || 10), windowMs: Number(process.env.SOC_AGENT_RATE_WINDOW_MS || 60_000) });
 
 const db = new Db();
 const store = new IncidentStore(db);
@@ -194,6 +206,64 @@ function rowToState(row) {
     execId: row.exec_id, operation: row.operation, status: "held",
     incident: { id: row.ref, summary: row.summary, target: row.target, severity: row.severity, detectedAt: toIso(row.detected_at), rule: row.rule, sources: row.sources ?? [] },
     decision: row.decision, approval: row.approval ?? null, action: row.action ?? null,
+  };
+}
+
+// Reconstruct the raw events that triggered a Veriark detection, from its detect key + rule window.
+// Shared by the operator "triggering-events" route and the B7 agent's get_triggering_events tool.
+// Returns { events, rule, entity } — empty events if the incident isn't a reconstructable detection.
+async function reconstructTriggeringEvents(inst, incRow) {
+  if (incRow.source !== "veriark-detection") return { events: [], reason: "not a Veriark detection" };
+  const parsed = parseDetectKey(incRow.external_id);
+  const rule = parsed && getRule(parsed.ruleKey);
+  if (!rule) return { events: [], reason: "could not reconstruct the detection query" };
+  const until = new Date(incRow.detected_at).getTime();
+  const since = until - rule.windowMin * 60_000;
+  const result = await store.searchEvents({
+    institutionId: inst.id, eventType: rule.eventType, field: rule.groupField, value: parsed.entity,
+    since: new Date(since).toISOString(), until: new Date(until + 60_000).toISOString(), limit: 200,
+  });
+  return { events: result.events, rule: { key: rule.key, name: rule.name, windowMin: rule.windowMin }, entity: parsed.entity };
+}
+
+// Build the B7 agent's READ-ONLY toolset, bound to one tenant + incident. Every tool is a pure read; the
+// Investigator wraps these to budget-count and record each call. No tool can mutate or act.
+function buildInvestigatorTools(inst, incRow) {
+  return {
+    get_enrichment: async () => {
+      const e = incRow.enrichment;
+      if (!e) return { worst: null, maliciousCount: 0, indicatorCount: 0, indicators: [] };
+      return { worst: e.worst ?? null, maliciousCount: e.maliciousCount ?? 0, indicatorCount: e.indicators?.length ?? 0, indicators: (e.indicators ?? []).slice(0, 20) };
+    },
+    get_triggering_events: async () => reconstructTriggeringEvents(inst, incRow),
+    search_events: async ({ eventType = null, field = null, value = null, q = null, sinceMins = null } = {}) => {
+      const since = sinceMins ? new Date(Date.now() - Number(sinceMins) * 60_000).toISOString() : null;
+      const r = await store.searchEvents({ institutionId: inst.id, eventType, field, value, q, since, limit: 50 });
+      return { events: r.events };
+    },
+    find_related_incidents: async () => ({ incidents: await store.relatedIncidents(inst.id, { target: incRow.target, rule: incRow.rule, excludeId: incRow.id }) }),
+    get_case_notes: async () => ({ notes: await store.listNotes(inst.id, incRow.id) }),
+  };
+}
+
+// The canonical incident the agent reasons over (ref as the human id; enrichment-derived intel signal).
+function incidentForAgent(row) {
+  const e = row.enrichment;
+  return {
+    id: row.ref, ref: row.ref, summary: row.summary, target: row.target, severity: row.severity,
+    rule: row.rule, source: row.source, detectedAt: toIso(row.detected_at),
+    indicators: e?.indicators ?? null, intelWorst: e?.worst ?? null, intelMalicious: e?.maliciousCount ?? 0,
+  };
+}
+
+// Shape a stored investigation row for the UI/API.
+function investigationView(row) {
+  return {
+    id: row.id, execId: row.exec_id, status: row.status, disposition: row.disposition,
+    confidence: row.confidence == null ? null : Number(row.confidence),
+    assessment: row.assessment ?? null, toolCalls: row.tool_calls ?? [],
+    reasoner: row.reasoner, evidence: { hash: row.evidence_hash, anchored: row.anchored, anchorNote: row.anchor_note ?? "" },
+    createdBy: row.created_by ?? null, createdAt: row.created_at,
   };
 }
 
@@ -1103,16 +1173,39 @@ const server = http.createServer(async (req, res) => {
       const incRow = await store.get(inst.id, m[2]);
       if (!incRow) return sendJSON(res, 404, { error: "incident not found" });
       if (incRow.source !== "veriark-detection") return sendJSON(res, 400, { error: "this incident is not a Veriark detection — it has no correlated events" });
-      const parsed = parseDetectKey(incRow.external_id);
-      const rule = parsed && getRule(parsed.ruleKey);
-      if (!rule) return sendJSON(res, 422, { error: "could not reconstruct the detection query for this incident" });
-      const until = new Date(incRow.detected_at).getTime();
-      const since = until - rule.windowMin * 60_000;
-      const result = await store.searchEvents({
-        institutionId: inst.id, eventType: rule.eventType, field: rule.groupField, value: parsed.entity,
-        since: new Date(since).toISOString(), until: new Date(until + 60_000).toISOString(), limit: 200,
-      });
-      return sendJSON(res, 200, { events: result.events, rule: { key: rule.key, name: rule.name, windowMin: rule.windowMin }, entity: parsed.entity });
+      const tr = await reconstructTriggeringEvents(inst, incRow);
+      if (!tr.rule) return sendJSON(res, 422, { error: "could not reconstruct the detection query for this incident" });
+      return sendJSON(res, 200, { events: tr.events, rule: tr.rule, entity: tr.entity });
+    }
+
+    // ---- B7: governed agentic SOC — AI investigation of one incident ----
+    // POST runs a governed investigation (authorize → bounded recorded read-tools → verdict → anchored
+    // evidence); the agent CANNOT act, its recommendation pre-fills the human gate. GET lists prior runs.
+    m = p.match(/^\/api\/institutions\/([^/]+)\/incidents\/([^/]+)\/investigations$/);
+    if (m) {
+      const inst = await store.getInstitutionBySlug(m[1]);
+      if (!inst) return sendJSON(res, 404, { error: `unknown institution "${m[1]}"` });
+      const incRow = await store.get(inst.id, m[2]);
+      if (!incRow) return sendJSON(res, 404, { error: "incident not found" });
+      if (req.method === "GET") {
+        return sendJSON(res, 200, { agentLive, reasoner: reasoner.label, investigations: (await store.listInvestigations(inst.id, incRow.id)).map(investigationView) });
+      }
+      if (req.method === "POST") {
+        // Bound how often one operator can fire a (metered, under a live model) investigation.
+        const rl = investigationLimiter.check(`invest:${analyst.id}`);
+        if (!rl.allowed) return sendJSON(res, 429, { error: `too many investigations — wait ${Math.ceil(rl.retryAfterMs / 1000)}s`, retryAfterMs: rl.retryAfterMs });
+        const rec = await investigator.investigate(incidentForAgent(incRow), {
+          rawTools: buildInvestigatorTools(inst, incRow), actor: analyst.username,
+        });
+        if (rec.status === "denied") {
+          await store.logAccess({ actorKind: "analyst", actor: analyst.username, action: "ai_investigation_denied", institutionId: inst.id, incidentId: incRow.id, detail: `${incRow.ref}: ${rec.denyReason}` }).catch(() => {});
+          return sendJSON(res, 403, { error: rec.denyReason, denied: true });
+        }
+        rec.createdBy = analyst.username;
+        const saved = await store.insertInvestigation(inst.id, incRow.id, rec);
+        await store.logAccess({ actorKind: "analyst", actor: analyst.username, action: "ai_investigation", institutionId: inst.id, incidentId: incRow.id, detail: `${incRow.ref}: ${rec.assessment.disposition} (${rec.reasoner}, ${rec.toolCalls.length} reads)` }).catch(() => {});
+        return sendJSON(res, 201, { investigation: investigationView(saved) });
+      }
     }
 
     // ---- D5: posture reports (operator) ----

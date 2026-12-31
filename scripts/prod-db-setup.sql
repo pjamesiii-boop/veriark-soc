@@ -29,3 +29,11 @@ ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT USAGE, SELECT ON SEQUENCES TO ve
 -- incident/institution deletion — cascade runs with the constraint's privilege, not the app role's — so
 -- retention + right-to-erasure are unaffected. Verified in prod 2026-12-29.
 REVOKE UPDATE, DELETE ON case_notes FROM veriark_soc_app;
+
+-- IMMUTABLE AI analyses — investigations (created by migration 017, run as owner). Run this AFTER 017.
+-- An AI investigation is sealed evidence (recomputable hash, ledger-anchored); the app writes it ONCE and
+-- must never edit or delete it. ALTER DEFAULT PRIVILEGES already grants SELECT/INSERT/UPDATE/DELETE to the
+-- app role on new tables, so we explicitly REVOKE UPDATE/DELETE to make immutability a DB property (same
+-- contract as case_notes). FK ON DELETE CASCADE still purges on incident/institution deletion (privacy).
+-- (If ALTER DEFAULT PRIVILEGES did not cover it, also run: GRANT SELECT, INSERT ON investigations TO veriark_soc_app;)
+REVOKE UPDATE, DELETE ON investigations FROM veriark_soc_app;

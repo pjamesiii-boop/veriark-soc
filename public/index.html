@@ -245,6 +245,54 @@
   .scopehint{color:var(--faint);font-size:10.5px;margin-top:6px}
   .ocpick{font-size:12px;color:var(--muted);display:inline-flex;align-items:center;gap:6px}.ocpick input{accent-color:#ff5d6c}
   .ocnone{margin-top:12px;padding-left:4px}
+  /* B7 — governed agentic SOC: the AI investigation panel */
+  .agentcard{border-color:var(--line2)}
+  .agenthead{display:flex;justify-content:space-between;align-items:flex-start;gap:16px}
+  .agenthead h3{margin:0}
+  .agentsub{color:var(--muted);font-size:12.5px;line-height:1.5;margin-top:5px;max-width:64ch}
+  .agentctl{flex-shrink:0}
+  .reasonerline{font-size:11px;margin:12px 0 4px;letter-spacing:.02em}
+  .reasonerline.live{color:#7ee0a6}.reasonerline.sim{color:var(--faint)}
+  .investempty{display:flex;gap:12px;align-items:center;background:var(--panel2);border:1px dashed var(--line2);border-radius:10px;padding:14px 16px;margin-top:10px;color:var(--muted);font-size:13px;line-height:1.5}
+  .investempty .ie-ic{font-size:22px}
+  .investrun{display:flex;gap:10px;align-items:center;background:var(--panel2);border:1px solid var(--line2);border-radius:10px;padding:14px 16px;margin-top:10px;color:var(--ink);font-size:13px}
+  .spin{width:15px;height:15px;border-radius:50%;border:2px solid var(--line2);border-top-color:#7aa2ff;display:inline-block;animation:spin .8s linear infinite}
+  @keyframes spin{to{transform:rotate(360deg)}}
+  .investsteps{margin-top:10px;display:flex;flex-direction:column;gap:7px}
+  .stepline{display:grid;grid-template-columns:22px 1fr auto;gap:10px;align-items:center;padding:8px 11px;background:var(--panel2);border:1px solid var(--line);border-radius:8px;font-size:12.5px;opacity:0;transform:translateY(4px);transition:opacity .25s ease,transform .25s ease}
+  .stepline.in{opacity:1;transform:none}
+  .stepline .st-l,.invsteps .st-l{color:var(--ink)} .stepline .st-r,.invsteps .st-r{color:var(--faint);font-size:11.5px;text-align:right}
+  .investverdict{margin-top:12px}
+  .investverdict.flash{animation:vflash .5s ease}
+  @keyframes vflash{0%{background:rgba(122,162,255,.10)}100%{background:transparent}}
+  .verdicttop{display:flex;justify-content:space-between;align-items:center;gap:16px;flex-wrap:wrap}
+  .dispo{font-weight:700;font-size:13px;padding:5px 12px;border-radius:999px;border:1px solid}
+  .dispo.d-contain{color:#ffb3bd;background:rgba(255,93,108,.12);border-color:rgba(255,93,108,.5)}
+  .dispo.d-monitor{color:#9cc2ff;background:rgba(109,134,255,.12);border-color:rgba(109,134,255,.45)}
+  .dispo.d-dismiss{color:#7ee0a6;background:rgba(60,200,130,.12);border-color:rgba(60,200,130,.4)}
+  .dispo.d-playbook{color:#c7b3ff;background:rgba(150,120,255,.14);border-color:rgba(150,120,255,.45)}
+  .dispo.d-inconclusive{color:var(--muted);background:rgba(142,160,196,.1);border-color:var(--line2)}
+  .confwrap{display:flex;align-items:center;gap:9px}
+  .confbar{width:120px;height:7px;border-radius:999px;background:var(--line);overflow:hidden}
+  .confbar span{display:block;height:100%;border-radius:999px}
+  .confbar.conf-high span{background:#3cc882}.confbar.conf-moderate span{background:var(--amber)}.confbar.conf-low span{background:#ff7a6b}.confbar.conf-none span{background:var(--faint)}
+  .conflbl{font-size:11px;color:var(--muted);font-variant-numeric:tabular-nums;white-space:nowrap}
+  .verdictsum{margin-top:12px;color:var(--ink);font-size:14px;line-height:1.5}
+  .invsub{margin-top:16px;color:var(--faint);font-size:11px;letter-spacing:.08em;text-transform:uppercase}
+  .invsubnote{text-transform:none;letter-spacing:0;color:var(--faint)}
+  .invsteps{list-style:none;margin:8px 0 0;padding:0;display:flex;flex-direction:column;gap:6px}
+  .invsteps li{display:grid;grid-template-columns:22px 1fr auto;gap:10px;align-items:center;font-size:12.5px;padding:6px 10px;background:var(--panel2);border:1px solid var(--line);border-radius:7px}
+  .invtl{margin:8px 0 0;padding-left:18px;color:var(--muted);font-size:13px;line-height:1.6}
+  .scoperow{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
+  .scopetag{font-size:11px;padding:3px 9px;border-radius:999px;border:1px solid var(--line2);font-family:ui-monospace,Menlo,monospace}
+  .scopetag.asset{color:#9cc2ff;border-color:rgba(109,134,255,.4)} .scopetag.ent{color:var(--muted)}
+  .invrationale{margin-top:8px;color:var(--muted);font-size:13px;line-height:1.6;max-width:72ch}
+  .sovereign{display:flex;gap:12px;align-items:flex-start;margin-top:16px;padding:12px 14px;background:rgba(109,134,255,.07);border:1px solid rgba(109,134,255,.3);border-radius:10px;font-size:12.5px;line-height:1.5;color:var(--ink)}
+  .sovereign .sov-ic{font-size:18px}
+  .invfoot{margin-top:14px;font-size:12px}
+  .sealed{color:#7ee0a6} .notsealed{color:var(--amber)}
+  .agentprior{margin-top:12px;color:var(--faint);font-size:11px}
+  @media (prefers-reduced-motion:reduce){.stepline{transition:none;opacity:1;transform:none}.investverdict.flash{animation:none}.spin{animation:none}}
   .detcov{margin-top:18px;padding:16px 18px;background:var(--panel);border:1px solid var(--line);border-radius:var(--r-lg)}
   .detgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:12px;margin-top:12px}
   .detrule{border:1px solid var(--line);border-radius:10px;padding:12px 14px}

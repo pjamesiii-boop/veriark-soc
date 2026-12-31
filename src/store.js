@@ -910,6 +910,48 @@ export class IncidentStore {
       [institutionId, id, note ?? null, assignTo ?? null]);
     return r.rows[0] ?? null;
   }
+
+  // ---- B7: governed agentic investigations (INSERT-only, immutable analysis artifact) ----
+
+  // Persist a completed AI investigation. Written ONCE (the Investigator runs to completion, then we
+  // record the immutable result) — mirrors the evidence package it carries. Returns the stored row.
+  async insertInvestigation(institutionId, incidentId, rec) {
+    const a = rec.assessment || {};
+    const r = await this.db.query(
+      `INSERT INTO investigations
+         (institution_id, incident_id, exec_id, status, disposition, confidence, assessment, tool_calls,
+          evidence_hash, anchored, anchor_note, reasoner, created_by)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)
+       RETURNING *`,
+      [institutionId, incidentId, rec.execId, rec.status, a.disposition ?? null,
+       Number.isFinite(a.confidence) ? a.confidence : null,
+       JSON.stringify(a), JSON.stringify(rec.toolCalls || []),
+       rec.evidence?.hash ?? null, rec.evidence?.anchored ?? false, rec.evidence?.anchorNote ?? null,
+       rec.reasoner, rec.createdBy ?? null]);
+    return r.rows[0];
+  }
+
+  // Investigations for one incident, newest first (immutable; append-only history of AI analyses).
+  async listInvestigations(institutionId, incidentId) {
+    return (await this.db.query(
+      "SELECT * FROM investigations WHERE institution_id = $1 AND incident_id = $2 ORDER BY created_at DESC",
+      [institutionId, incidentId])).rows;
+  }
+
+  // Prior incidents on the same asset OR the same rule (excluding this one) — the agent's "is this a
+  // recurring pattern?" read-tool. Tenant-scoped; capped.
+  async relatedIncidents(institutionId, { target = null, rule = null, excludeId = null, limit = 10 } = {}) {
+    const n = Math.min(Math.max(Number(limit) || 10, 1), 50);
+    return (await this.db.query(
+      `SELECT id, ref, summary, target, severity, rule, status, created_at
+         FROM incidents
+        WHERE institution_id = $1
+          AND ($2::text IS NULL OR target = $2 OR rule = $3)
+          AND ($4::uuid IS NULL OR id <> $4)
+        ORDER BY created_at DESC
+        LIMIT $5`,
+      [institutionId, target, rule, excludeId, n])).rows;
+  }
 }
 
 function jsonOrNull(v) { return v == null ? null : JSON.stringify(v); }
