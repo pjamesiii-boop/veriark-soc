@@ -16,6 +16,7 @@ let eventsCtx = null;    // pivot context { incidentRef, rule, entity } when vie
 let eventsState = { filters: {}, nextCursor: null, rows: [] }; // event-search paging state
 let teamOpen = false;    // the team/RBAC + on-call admin is showing (lead only)
 let identityOpen = false; // the ITDR identity lens is showing (E4)
+let exposureOpen = false; // the CTEM/ASM exposure surface is showing (E5)
 
 async function api(method, path, body) {
   const r = await fetch(path, { method, credentials: "same-origin", headers: { "content-type": "application/json" }, body: body ? JSON.stringify(body) : undefined });
@@ -46,14 +47,15 @@ async function boot() {
   if (!cfg.live) live.style.filter = "grayscale(.5)";
 
   await loadInstitutions("__all__");
-  $("#inst").onchange = () => { currentSlug = $("#inst").value; selected = null; metricsOpen = false; onboardState = null; auditOpen = false; eventsOpen = false; eventsCtx = null; teamOpen = false; identityOpen = false; refresh(); };
+  $("#inst").onchange = () => { currentSlug = $("#inst").value; selected = null; metricsOpen = false; onboardState = null; auditOpen = false; eventsOpen = false; eventsCtx = null; teamOpen = false; identityOpen = false; exposureOpen = false; refresh(); };
 
   const ro = (await api("GET", "/api/analysts")).body;
   roster = ro.analysts || [];
   rosterById = Object.fromEntries(roster.map((a) => [a.id, a.displayName || a.display_name || a.username]));
 
-  const clearModes = () => { metricsOpen = false; onboardState = null; auditOpen = false; eventsOpen = false; eventsCtx = null; teamOpen = false; identityOpen = false; };
+  const clearModes = () => { metricsOpen = false; onboardState = null; auditOpen = false; eventsOpen = false; eventsCtx = null; teamOpen = false; identityOpen = false; exposureOpen = false; };
   $("#identityBtn").onclick = () => { clearModes(); identityOpen = true; selected = null; renderQueue(); renderIdentity(); };
+  $("#exposureBtn").onclick = () => { clearModes(); exposureOpen = true; selected = null; renderQueue(); renderExposure(); };
   $("#eventsBtn").onclick = () => { clearModes(); eventsOpen = true; selected = null; renderQueue(); renderEvents(); };
   $("#metricsBtn").onclick = () => { clearModes(); metricsOpen = true; selected = null; renderQueue(); renderMetrics(); };
   // viewer is read-only: hide the mutating demo/action controls (the server also enforces this).
@@ -117,6 +119,7 @@ async function refresh() {
   $("#queueHead").textContent = `Triage queue — ${scope}${held ? ` · ${held} awaiting approval` : ""}${trunc}`;
   renderQueue();
   if (onboardState) renderOnboard(false);
+  else if (exposureOpen) renderExposure();
   else if (identityOpen) renderIdentity();
   else if (teamOpen) renderTeam();
   else if (eventsOpen) renderEvents();
@@ -248,7 +251,7 @@ function renderQueue() {
       <div class="r">${badge(i.status)}${slaChip(i.sla)}${escChip(i)}${planeChip(i)}${detectChip(i)}${intelChip(i.enrichment)}</div>
     </div>`).join("");
   for (const el of list.querySelectorAll(".inc")) {
-    const open = () => { metricsOpen = false; onboardState = null; auditOpen = false; eventsOpen = false; eventsCtx = null; teamOpen = false; identityOpen = false; selected = el.dataset.id; renderQueue(); renderDetail(incidents.find((i) => i.id === selected)); };
+    const open = () => { metricsOpen = false; onboardState = null; auditOpen = false; eventsOpen = false; eventsCtx = null; teamOpen = false; identityOpen = false; exposureOpen = false; selected = el.dataset.id; renderQueue(); renderDetail(incidents.find((i) => i.id === selected)); };
     el.onclick = open;
     el.onkeydown = (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); open(); } };
   }
@@ -1249,6 +1252,83 @@ async function openIdentityIncident(slug, incidentId) {
   identityOpen = false; metricsOpen = false; auditOpen = false; eventsOpen = false; onboardState = null; teamOpen = false; eventsCtx = null;
   selected = incidentId;
   await refresh();
+}
+
+// ---- E5: CTEM/ASM exposure surface — the attack surface ranked by risk (live-incident correlated) ----
+const RISK_CLS = { critical: "d-contain", high: "d-monitor", medium: "d-playbook", low: "d-inconclusive" };
+const EXP_STATUS_LABEL = { open: "Open", remediating: "Remediating", remediated: "Remediated", accepted: "Risk accepted" };
+
+async function renderExposure() {
+  const el = $("#detail");
+  el.innerHTML = `<div class="idwrap"><div class="idhead"><h3>Attack surface · CTEM / ASM</h3></div><div class="note muted">Loading the exposure surface…</div></div>`;
+  const d = (await api("GET", "/api/exposures")).body;
+  const exps = d.exposures || [];
+  const po = d.posture || {};
+  const intro = `<div class="idintro">Your clients' <b>attack surface</b> — ingested exposures ranked by risk. Prioritization combines <b>exploitability</b> (CISA KEV · EPSS · CVSS) × asset <b>criticality</b> × correlation with <b>live incidents</b> — an exposure on an asset under active attack rises to the top. Veriark <b>consumes</b> your scanner/ASM output (we don't run a scanner); remediation is governed, gated, and post-quantum-signed.</div>`;
+
+  const posture = `<div class="poststrip">
+    <div class="pst"><div class="pst-n">${po.open ?? 0}</div><div class="pst-l">open exposures</div></div>
+    <div class="pst ${po.kev ? "bad" : ""}"><div class="pst-n">${po.kev ?? 0}</div><div class="pst-l">known-exploited (KEV)</div></div>
+    <div class="pst ${po.underActiveAttack ? "bad" : ""}"><div class="pst-n">${po.underActiveAttack ?? 0}</div><div class="pst-l">under active attack</div></div>
+    <div class="pst"><div class="pst-n">${po.remediated ?? 0}</div><div class="pst-l">remediated</div></div>
+    <div class="pst"><div class="pst-n sev-mini">${(po.bySeverity?.critical ?? 0)}·${(po.bySeverity?.high ?? 0)}·${(po.bySeverity?.medium ?? 0)}·${(po.bySeverity?.low ?? 0)}</div><div class="pst-l">crit·high·med·low open</div></div>
+  </div>`;
+
+  if (!exps.length) {
+    el.innerHTML = `<div class="idwrap"><div class="idhead"><h3>Attack surface · CTEM / ASM</h3></div>${intro}
+      <div class="investempty"><div class="ie-ic">🎯</div><div>No exposures ingested yet. Point a client's scanner / ASM tool at <span class="mono">POST /api/institutions/&lt;client&gt;/exposures</span> (vendor-neutral) and the attack surface — ranked by risk and correlated with live incidents — appears here.</div></div></div>`;
+    return;
+  }
+
+  const cards = exps.map((e) => {
+    const simulated = /^sim[-_]/i.test(String(e.source || ""));
+    const chips = [
+      e.kev ? `<span class="expchip kev">🔥 KEV · actively exploited</span>` : "",
+      (e.epss != null) ? `<span class="expchip">EPSS ${Math.round(Number(e.epss) * 100)}%</span>` : "",
+      (e.cvss != null) ? `<span class="expchip">CVSS ${esc(String(e.cvss))}${e.cvss_version ? " v" + esc(e.cvss_version) : ""}</span>` : "",
+      `<span class="expchip crit-${esc(e.criticality)}">${esc(e.criticality)} asset</span>`,
+      e.source ? `<span class="expchip">source: ${esc(e.source)}</span>` : "",
+      simulated ? `<span class="expchip sim">simulated — not a live scan</span>` : "",
+    ].filter(Boolean).join("");
+    const active = e.activeThreat
+      ? `<button class="exp-active" data-open-inc="" data-active-ref="${esc(e.activeIncidentRef || "")}" data-slug="${esc(e.slug || "")}" data-asset="${esc(e.asset)}">⚠ UNDER ACTIVE ATTACK — ${esc(e.activeIncidentRef || "live incident")} on this asset · open the incident to remediate →</button>`
+      : "";
+    const statusSel = `<select class="expStatus" data-id="${esc(e.id)}" data-slug="${esc(e.slug || "")}" aria-label="Exposure status">${["open", "remediating", "remediated", "accepted"].map((s) => `<option value="${s}"${e.status === s ? " selected" : ""}>${EXP_STATUS_LABEL[s]}</option>`).join("")}</select>`;
+    return `<div class="idcard ${e.activeThreat ? "atrisk" : ""}">
+      <div class="idcard-head">
+        <div class="idsubj"><span class="riskscore ${RISK_CLS[e.riskBand] || ""}">${e.risk}</span><div>
+          <div class="idsubject">${esc(e.title)}${e.cve ? ` <span class="mono" style="color:var(--faint);font-size:12px">${esc(e.cve)}</span>` : ""}</div>
+          <div class="idkind"><span class="mono">${esc(e.asset)}</span> · ${esc(e.asset_kind)}${e.client ? " · " + esc(e.client) : ""}</div></div></div>
+        <div class="idmeta"><span class="dispo ${RISK_CLS[e.riskBand]}" style="font-size:11px;padding:3px 9px">${esc(String(e.riskBand).toUpperCase())}</span></div>
+      </div>
+      ${active}
+      <div class="expchips">${chips}</div>
+      <div class="expwhy">Why this rank: ${e.why.map((w) => esc(w)).join(" · ")}</div>
+      <div class="idactions"><label class="idhint">Status</label>${statusSel}<span class="idhint">Status is audited; the asset-touching fix runs through the gated <b>exposure-remediation</b> playbook.</span></div>
+    </div>`;
+  }).join("");
+
+  el.innerHTML = `<div class="idwrap">
+    <div class="idhead"><h3>Attack surface · CTEM / ASM</h3><span style="font-size:12px;color:var(--faint)">${exps.length} exposure${exps.length === 1 ? "" : "s"} · ranked by risk</span></div>
+    ${intro}${posture}
+    <div class="idlist">${cards}</div>
+  </div>`;
+
+  for (const b of el.querySelectorAll(".exp-active")) b.onclick = () => openExposureIncident(b.dataset.slug, b.dataset.asset, b.dataset.activeRef);
+  for (const s of el.querySelectorAll(".expStatus")) s.onchange = async () => {
+    const r = await api("POST", `/api/institutions/${s.dataset.slug}/exposures/${s.dataset.id}/status`, { status: s.value });
+    if (r.body.error) { showError(r.body.error); renderExposure(); }
+  };
+}
+
+// Open the live incident on an exposed asset under active attack (where the governed remediation runs).
+async function openExposureIncident(slug, asset, ref) {
+  if (!slug) return;
+  currentSlug = slug; const sel = $("#inst"); if (sel) sel.value = slug;
+  exposureOpen = identityOpen = metricsOpen = auditOpen = eventsOpen = teamOpen = false; onboardState = null; eventsCtx = null;
+  await refresh();
+  const match = incidents.find((i) => i.incident && i.incident.target === asset) || incidents.find((i) => i.ref === ref);
+  if (match) { selected = match.id; renderQueue(); renderDetail(match); }
 }
 
 // ---- A6: event search + detection→events pivot ----

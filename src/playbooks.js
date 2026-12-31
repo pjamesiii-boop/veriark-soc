@@ -51,6 +51,16 @@ export const PLAYBOOKS = Object.freeze({
       { action: "notify_user", title: "Notify the affected user (read-only)", autoSafe: true },
     ],
   },
+  exposure_remediation: {
+    key: "exposure_remediation", name: "Exposure remediation (CTEM mobilization)", version: 1,
+    description: "Close out a prioritized attack-surface exposure — patch or mitigate the asset, shrink the exposure, and verify. Each asset-touching step is governed, gated, and signed.",
+    steps: [
+      { action: "apply_patch", title: "Apply the vendor patch / update to the affected asset", autoSafe: false },
+      { action: "close_exposed_service", title: "Close the exposed port / disable the vulnerable service", autoSafe: false },
+      { action: "apply_mitigation", title: "Apply the compensating control / mitigation", autoSafe: false },
+      { action: "verify_remediation", title: "Re-check the asset to confirm the exposure is closed (read-only)", autoSafe: true },
+    ],
+  },
   data_exfiltration: {
     key: "data_exfiltration", name: "Data-exfiltration response", version: 1,
     description: "Cut off an in-progress data exfiltration to an unsanctioned destination.",

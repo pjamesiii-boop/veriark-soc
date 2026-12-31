@@ -37,3 +37,9 @@ REVOKE UPDATE, DELETE ON case_notes FROM veriark_soc_app;
 -- contract as case_notes). FK ON DELETE CASCADE still purges on incident/institution deletion (privacy).
 -- (If ALTER DEFAULT PRIVILEGES did not cover it, also run: GRANT SELECT, INSERT ON investigations TO veriark_soc_app;)
 REVOKE UPDATE, DELETE ON investigations FROM veriark_soc_app;
+
+-- E5 exposures (migration 019) are MUTABLE by design (status workflow + idempotent re-scan upsert), so —
+-- unlike case_notes/investigations — they keep the default SELECT/INSERT/UPDATE grant (no REVOKE). The app
+-- never hard-deletes an exposure; FK ON DELETE CASCADE purges on institution offboard (privacy). If the
+-- ALTER DEFAULT PRIVILEGES above did not cover the new table, run:
+--   GRANT SELECT, INSERT, UPDATE ON exposures TO veriark_soc_app;

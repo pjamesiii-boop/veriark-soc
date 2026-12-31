@@ -938,6 +938,60 @@ export class IncidentStore {
       [institutionId, incidentId])).rows;
   }
 
+  // ---- E5: CTEM / ASM exposures ----
+
+  // Idempotent exposure ingest (vendor-neutral — the client's scanner reports a finding). On a repeat of
+  // the same (asset, cve|title) the DATA fields refresh but the operator-owned STATUS is left untouched.
+  async upsertExposure(institutionId, e) {
+    const dedup = `${e.asset}:${e.cve || e.title}`;
+    const r = await this.db.query(
+      `INSERT INTO exposures (institution_id, asset, asset_kind, criticality, kind, title, severity, cve, cvss, cvss_version, kev, epss, source, dedup_key)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)
+       ON CONFLICT (institution_id, dedup_key) DO UPDATE SET
+         asset_kind = EXCLUDED.asset_kind, criticality = EXCLUDED.criticality, kind = EXCLUDED.kind,
+         title = EXCLUDED.title, severity = EXCLUDED.severity, cve = EXCLUDED.cve, cvss = EXCLUDED.cvss,
+         cvss_version = EXCLUDED.cvss_version, kev = EXCLUDED.kev, epss = EXCLUDED.epss, source = EXCLUDED.source,
+         updated_at = now()
+       RETURNING *`,
+      [institutionId, e.asset, e.assetKind || "host", e.criticality || "normal", e.kind || "cve", e.title,
+       e.severity || "medium", e.cve ?? null, e.cvss ?? null, e.cvssVersion ?? null, Boolean(e.kev), e.epss ?? null, e.source ?? null, dedup]);
+    return r.rows[0];
+  }
+
+  // Exposures for the operator (tenant-scoped) or one client. Newest-updated first.
+  async listExposures({ institutionId = null, scopeIds = null, limit = 1000 } = {}) {
+    const n = Math.min(Math.max(Number(limit) || 1000, 1), 5000);
+    let where = "1=1", params = [];
+    if (institutionId) { params.push(institutionId); where = `institution_id = $${params.length}`; }
+    else if (scopeIds && scopeIds.length) { params.push(scopeIds); where = `institution_id = ANY($${params.length})`; }
+    return (await this.db.query(`SELECT * FROM exposures WHERE ${where} ORDER BY updated_at DESC LIMIT ${n}`, params)).rows;
+  }
+
+  async getExposure(institutionId, id) {
+    return (await this.db.query("SELECT * FROM exposures WHERE institution_id = $1 AND id = $2", [institutionId, id])).rows[0] ?? null;
+  }
+
+  // Governed status transition (open → remediating → remediated → accepted). Returns the updated row.
+  async setExposureStatus(institutionId, id, status) {
+    const r = await this.db.query(
+      "UPDATE exposures SET status = $3, updated_at = now() WHERE institution_id = $1 AND id = $2 RETURNING *",
+      [institutionId, id, status]);
+    return r.rows[0] ?? null;
+  }
+
+  // Assets with an OPEN incident right now → Map asset -> { ref, id }. Feeds CTEM's active-threat boost
+  // (an exposure on an asset under live attack is prioritized first). Tenant-scoped.
+  async openIncidentTargets(scopeIds = null) {
+    const params = [];
+    let where = "status NOT IN ('resolved','rejected','denied','failed') AND target IS NOT NULL";
+    if (scopeIds && scopeIds.length) { params.push(scopeIds); where += ` AND institution_id = ANY($${params.length})`; }
+    const rows = (await this.db.query(
+      `SELECT DISTINCT ON (target) target, ref, id FROM incidents WHERE ${where} ORDER BY target, created_at DESC`, params)).rows;
+    const map = new Map();
+    for (const r of rows) map.set(r.target, { ref: r.ref, id: r.id });
+    return map;
+  }
+
   // E4 — ITDR identity lens. Fetch veriark-detection incidents whose rule is on the IDENTITY plane
   // (ruleKey ∈ the identity set, parsed from external_id `ruleKey:entity:bucket`). Tenant-scoped. The
   // caller groups by subject (account/source) to build per-identity risk. No new column — derived.

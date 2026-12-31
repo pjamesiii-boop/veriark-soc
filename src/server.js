@@ -29,6 +29,7 @@ import { normalize as normalizeAlert } from "./normalize.js";
 import { extractIocs } from "./ioc.js";
 import { rulesForEventType, detectKey, detectionCatalogue, getRule, parseDetectKey, identityRuleKeys } from "./rules.js";
 import { buildIdentityLens } from "./itdr.js";
+import { prioritize, exposurePosture, EXPOSURE_STATUSES } from "./ctem.js";
 import { MockIntelProvider, ProcuredIntelProvider, enrichIndicators } from "./intel.js";
 import { Notifier, alertPayload, webhookBlockedReason } from "./notify.js";
 import { buildReport, renderReportHTML } from "./report.js";
@@ -692,6 +693,21 @@ const server = http.createServer(async (req, res) => {
       return sendJSON(res, 201, { ingested: inserted.length, detections: raised.map((r) => ({ ref: r.ref, summary: r.summary })) });
     }
 
+    // E5 — EXPOSURE intake (token-authed, same credential as /events). Vendor-neutral: the client's
+    // scanner/ASM tool posts findings (CVE/misconfig/exposed-service/identity). Idempotent per (asset, cve|title).
+    m = p.match(/^\/api\/institutions\/([^/]+)\/exposures$/);
+    if (req.method === "POST" && m) {
+      const inst = await store.authenticateIngest(m[1], req.headers["x-veriark-ingest-token"]);
+      if (!inst) return sendJSON(res, 401, { error: "invalid or missing ingest token" });
+      const b = await body(req);
+      const raw = Array.isArray(b.exposures) ? b.exposures : (Array.isArray(b) ? b : [b]);
+      const valid = raw.slice(0, 1000).filter((e) => e && e.asset && e.title);
+      if (!valid.length) return sendJSON(res, 400, { error: "no valid exposures (each needs an asset + title)" });
+      const saved = [];
+      for (const e of valid) saved.push(await store.upsertExposure(inst.id, e));
+      return sendJSON(res, 201, { ingested: saved.length });
+    }
+
     // ---- CLIENT PORTAL (a client-institution user; separate identity + cookie from operators).
     // Handled BEFORE the operator guard. Data routes derive institution_id from the client SESSION —
     // never from the request — so a client can only ever see their own institution's incidents. ----
@@ -794,6 +810,54 @@ const server = http.createServer(async (req, res) => {
         incidents: rows.map((row) => ({ ...rowToView(row), institution: { name: row.institution_name, slug: row.institution_slug } })),
         total, truncated: total > rows.length, // never let a capped queue read as "all clear"
       });
+    }
+
+    // E5 — CTEM/ASM exposure surface: a client's exposures PRIORITIZED (exploitability × criticality ×
+    // active-threat correlation with open incidents) + the continuous posture. Tenant-scoped.
+    if (req.method === "GET" && p === "/api/exposures") {
+      const exposures = await store.listExposures({ scopeIds: analyst.scopeIds });
+      const active = await store.openIncidentTargets(analyst.scopeIds);
+      const activeByAsset = new Map([...active].map(([asset, inc]) => [asset, inc]));
+      // decorate with the owning client for the operator view — only the clients present in the (already
+      // scoped) result set, so a scoped analyst's request never loads other tenants' names.
+      const presentIds = new Set(exposures.map((e) => e.institution_id));
+      const nameById = Object.fromEntries((await store.listInstitutions()).filter((i) => presentIds.has(i.id)).map((i) => [i.id, { name: i.name, slug: i.slug }]));
+      const ranked = prioritize(exposures, activeByAsset).map((e) => ({ ...e, client: nameById[e.institution_id]?.name ?? null, slug: nameById[e.institution_id]?.slug ?? null }));
+      return sendJSON(res, 200, { exposures: ranked, posture: exposurePosture(exposures, activeByAsset), remediationPlaybook: "exposure_remediation" });
+    }
+    // Governed exposure status transition (open → remediating → remediated → accepted). Audited; the
+    // asset-touching remediation itself runs through the gated exposure_remediation playbook.
+    m = p.match(/^\/api\/institutions\/([^/]+)\/exposures\/([^/]+)\/status$/);
+    if (req.method === "POST" && m) {
+      const inst = await store.getInstitutionBySlug(m[1]);
+      if (!inst) return sendJSON(res, 404, { error: `unknown institution "${m[1]}"` });
+      const b = await body(req);
+      if (!EXPOSURE_STATUSES.includes(b.status)) return sendJSON(res, 400, { error: `status must be one of ${EXPOSURE_STATUSES.join(", ")}` });
+      const before = await store.getExposure(inst.id, m[2]);
+      if (!before) return sendJSON(res, 404, { error: "exposure not found" });
+      const updated = await store.setExposureStatus(inst.id, m[2], b.status);
+      await store.logAccess({ actorKind: "analyst", actor: analyst.username, action: "exposure_status", institutionId: inst.id, detail: `${before.asset} · ${before.title}: ${before.status} → ${b.status}` }).catch(() => {});
+      return sendJSON(res, 200, { exposure: updated });
+    }
+    // Demo: seed sample exposures for a client (operator-only), including one on an asset with an OPEN
+    // incident so the active-threat correlation is visible. Clearly simulated.
+    m = p.match(/^\/api\/institutions\/([^/]+)\/seed-exposures$/);
+    if (req.method === "POST" && m) {
+      const inst = await store.getInstitutionBySlug(m[1]);
+      if (!inst) return sendJSON(res, 404, { error: `unknown institution "${m[1]}"` });
+      const active = await store.openIncidentTargets([inst.id]);
+      const underAttack = [...active.keys()][0] || "WS-FIN-07"; // put a KEV CVE on a live-incident asset
+      const seed = [
+        { asset: underAttack, assetKind: "host", criticality: "crown_jewel", kind: "cve", title: "Remote code execution in exposed service", severity: "critical", cve: "CVE-2026-31337", cvss: 9.8, cvssVersion: "4.0", kev: true, epss: 0.94, source: "sim-scanner" },
+        { asset: "vpn-gw-02", assetKind: "endpoint", criticality: "high", kind: "cve", title: "Authentication bypass in VPN gateway", severity: "high", cve: "CVE-2026-20110", cvss: 8.1, cvssVersion: "4.0", kev: true, epss: 0.61, source: "sim-scanner" },
+        { asset: "web-dmz-01", assetKind: "host", criticality: "high", kind: "exposed_service", title: "RDP exposed to the internet (3389/tcp)", severity: "high", cve: null, cvss: 7.5, cvssVersion: "3.1", kev: false, epss: 0.22, source: "sim-asm" },
+        { asset: "app-tier-07", assetKind: "host", criticality: "normal", kind: "misconfig", title: "TLS 1.0 still enabled", severity: "medium", cve: null, cvss: 5.3, cvssVersion: "3.1", kev: false, epss: 0.02, source: "sim-asm" },
+        { asset: "svc-backup@" + inst.slug, assetKind: "account", criticality: "high", kind: "identity", title: "Service account without MFA", severity: "high", cve: null, cvss: null, kev: false, epss: null, source: "sim-asm" },
+      ];
+      const saved = [];
+      for (const e of seed) saved.push(await store.upsertExposure(inst.id, e));
+      await store.logAccess({ actorKind: "analyst", actor: analyst.username, action: "seed_exposures", institutionId: inst.id, detail: `${saved.length} simulated exposures (demo)` }).catch(() => {});
+      return sendJSON(res, 201, { seeded: saved.length });
     }
 
     // E4 — ITDR identity lens: identity-plane threats grouped by subject (account/source), ranked by risk.

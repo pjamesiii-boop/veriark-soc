@@ -80,7 +80,7 @@ _Last graded: 2026-12-30, at commit after per-engagement SLA windows (`7278685`)
 | E2 | Health/liveness probe | ✅ | `GET /healthz` |
 | E3 | Post-quantum crypto-agility (dual-sign evidence, algorithm agility) | ✅ | every evidence package's SHA-256 hash is HYBRID-signed — classical **Ed25519** + post-quantum **ML-DSA-65** (NIST FIPS 204) — by a crypto-agility layer (`src/crypto.js`) that records the algorithm so verification dispatches on it and schemes rotate without breaking old evidence (SLH-DSA/ML-DSA-87/FN-DSA are a registry change). Signatures are ADDITIVE (outside the hashed content; the digest + ledger anchor are untouched; unsigned evidence stays valid). Wired into incident, playbook-step, and AI-investigation evidence. Public keys served at **`/api/evidence-keys`** (+ `/.well-known/`) so anyone verifies **offline**. Key seam: env-provisioned (`VERIARK_SIGNING_*`, stable identity) or ephemeral demo key, honestly labelled; `bin/gen-signing-keys.js` provisions. Requires Node ≥24.6/OpenSSL ≥3.5 (prod image bumped to `node:24-slim`); degrades to classical-only + says so on an older runtime. UI: "🛡 Post-quantum · ML-DSA-65 ✓" badge + offline-verify. 129 tests. |
 | E4 | ITDR (identity threat detection & response), governed-native | ✅ | the **identity plane** is first-class: every detection rule is tagged `plane` (identity/network/data) + `subjectKind` (account/source/host/destination) + a **MITRE ATT&CK** technique; two modern identity detections added — **MFA push-bombing** (T1621) and **privilege escalation / account manipulation** (T1098) — on the existing deterministic correlation engine. An **identity lens** (`GET /api/identities`, `src/itdr.js`) groups identity-plane incidents by subject (account vs credential-source) into ranked per-identity risk (max severity · open/total · threat list w/ technique · last-seen), tenant-scoped, derived from `external_id` (no new column). Governed **response** = the `account_compromise` ITDR playbook (disable → revoke sessions → force reset → re-MFA → notify) — each consequential step runs the SAME gated → anchored → **E3 post-quantum-signed** spine. Operator "🪪 Identity" view + identity chip in the triage queue; honest framing (deterministic correlation, not behavioural ML/UEBA). **Scoped out (named next):** reflexive operator-plane ITDR (watching the SOC's own operators). 137 tests. |
-| E5 | CTEM / ASM / continuous exposure & vulnerability management, governed-native | ⛔ | **frontier** — confirmed absent (no CVE/scanner/exposure) |
+| E5 | CTEM / ASM / continuous exposure & vulnerability management, governed-native | ✅ | a client's **attack surface** as ingested exposures (vendor-neutral — Veriark CONSUMES a scanner's output, does not run one; migration 019 `exposures`, token-authed ingest). **Transparent prioritization** (`src/ctem.js`): exploitability (CISA KEV > FIRST EPSS > CVSS v4.0) × asset criticality × an **active-threat boost** — the governed-native differentiator: an exposure on an asset that is ALSO the target of a LIVE incident floats to #1 (the running SOC informs prioritization; `openIncidentTargets`). Every score shows its "why". Continuous **posture** (open · KEV · under-active-attack · by-severity). Governed **mobilization** = the `exposure_remediation` playbook through the gated → anchored → **E3-signed** spine; audited status workflow (open→remediating→remediated→accepted). Operator "🎯 Exposure" view + posture strip. Honest: consume-not-scan, deterministic scoring, "validation" = live-incident correlation (not pen-test/BAS). 144 tests. |
 | E6 | In-app usage metering / billing surface | ⛔ | Raptor governs spend upstream; no in-app SOC billing view |
 
 ---
@@ -105,7 +105,7 @@ _Last graded: 2026-12-30, at commit after per-engagement SLA windows (`7278685`)
 **Tier 4 — Frontier leapfrog (best-in-class, the differentiation):**
 10. ~~B7 Governed agentic SOC~~ ✅ shipped 2026-12-30 — the AI investigates under the gate; it recommends, the human disposes
 11. ~~E3 Post-quantum crypto-agility~~ ✅ shipped 2026-12-31 — hybrid Ed25519+ML-DSA-65 signed evidence, offline-verifiable, algorithm-agile
-12. ~~E4 ITDR~~ ✅ shipped 2026-12-31 — identity plane first-class: detections (incl. MFA-bombing, priv-esc), identity lens, governed account-compromise response · **E5 CTEM/ASM** ← next
+12. ~~E4 ITDR~~ ✅ · ~~E5 CTEM/ASM~~ ✅ shipped 2026-12-31 — **Tier 4 COMPLETE.** All frontier rows (B6 SOAR · B7 agentic SOC · E3 post-quantum · E4 ITDR · E5 CTEM/ASM) now ship.
 
 **Deliberately deferred (named, not dropped):** A3 real containment connectors (vendor-neutral,
 customer-driven at engagement time); SLA per-engagement follow-up (partial-contract pinning);
@@ -227,3 +227,24 @@ the choice is re-opened on the merits, not defended by inertia.
   IdP connector is wired, like endpoint response). *Sunset when* a real IdP (Okta/Entra) is procured ⇒ wire
   the connector so disable/revoke/reset/step-up hit the live directory; until then it's MockSensor-simulated,
   honestly labelled.
+
+### Sunset criteria — E5 CTEM/ASM (`src/ctem.js`, migration 019)
+
+- **Transparent fixed-weight risk model** (exploitability × criticality + active-boost; KEV>EPSS>CVSS).
+  *Sunset when* a client needs custom weighting (e.g. business-context risk, their own asset-value model).
+  Trigger ⇒ make the weights/formula a per-client config consumed by `scoreExposure`, keeping the "why"
+  transparency. Never make the score a black box (that's the overclaim the honest-framing line guards).
+- **Ingest-only (consume the client's scanner); no scanner run by Veriark.** *Sunset when* a scanner/ASM
+  tool is procured ⇒ wire a connector (like `ProcuredSensor`) that pulls findings; until then exposures are
+  POSTed by the client's tool, honestly labelled "we don't run a scanner".
+- **Exact-string asset↔incident correlation** (`exposure.asset === incident.target`). *Sunset when* assets
+  need identity resolution (hostname vs IP vs FQDN aliasing) — exact match misses an exposure on `web-01`
+  when the incident names its IP. Trigger ⇒ an asset-identity graph that reconciles aliases; noted as the v1
+  limitation. (A missed correlation only *under*-prioritizes — it never fabricates an active-threat.)
+- **"Validation" = live-incident correlation only** (NOT pen-test / breach-and-attack-simulation). The CTEM
+  Validation stage is partially covered: an active incident is real exploitation evidence, but we don't
+  actively test exploitability. *Sunset (deepen it) when* a BAS/validation tool is wired. Named, not claimed.
+- **Status workflow is audited operator state, not a gated asset action** (the asset-touching fix is the
+  gated `exposure_remediation` playbook). *Sunset when* status changes need to drive external ticketing/SLA.
+- **Derived/ingested assets, no persisted asset graph.** *Sunset at scale* ⇒ a first-class `assets` table
+  with ownership/criticality lifecycle, rather than per-exposure asset fields.
