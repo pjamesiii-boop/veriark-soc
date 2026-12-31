@@ -44,7 +44,11 @@ export function genTempPassword() {
 export const sessionTokenHash = (t) => createHash("sha256").update(t).digest("hex");
 
 // Earned-autonomy ladder. A role's rank must meet the authority a severity demands to approve alone.
-const RANK = { junior: 1, senior: 2, lead: 3 };
+const RANK = { viewer: 0, junior: 1, senior: 2, lead: 3 };
+// viewer is READ-ONLY: it may see the console but perform no mutating action. canMutate gates every
+// operator write (approve/reject/assign/notes/engagement/onboarding/playbooks/reports/config/…).
+export function canMutate(role) { return (RANK[role] ?? 0) >= RANK.junior; }
+export const ROLES = ["viewer", "junior", "senior", "lead"];
 const NEED = { low: 1, medium: 1, high: 2, critical: 3 };
 
 export function canApprove(role, severity) {

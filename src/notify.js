@@ -12,6 +12,7 @@ const TRIGGER_TITLE = Object.freeze({
   new_incident: "New incident — awaiting approval",
   sla_due_soon: "SLA due soon",
   sla_breached: "SLA breached",
+  escalation: "ESCALATED — held past SLA, routed to on-call",
 });
 
 // --- SSRF guard. A webhook URL is set by a lead, but "trusted actor" is not a control: the server

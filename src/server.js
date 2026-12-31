@@ -29,7 +29,7 @@ import { Notifier, alertPayload, webhookBlockedReason } from "./notify.js";
 import { buildReport, renderReportHTML } from "./report.js";
 import { buildPostureContent, renderPostureHTML } from "./posture.js";
 import { TRUST_FLOOR } from "./trust-floor.js";
-import { hashPassword, verifyPassword, newSessionToken, sessionTokenHash, canApprove, minRoleFor, canQA, genTempPassword, MAX_PASSWORD_LEN } from "./auth.js";
+import { hashPassword, verifyPassword, newSessionToken, sessionTokenHash, canApprove, minRoleFor, canQA, canMutate, ROLES, genTempPassword, MAX_PASSWORD_LEN } from "./auth.js";
 
 const __dir = dirname(fileURLToPath(import.meta.url));
 const PUB = join(__dir, "..", "public");
@@ -138,6 +138,16 @@ async function runSlaSweep() {
         if (state !== "due_soon" && state !== "breached") continue;
         const trigger = state === "breached" ? "sla_breached" : "sla_due_soon";
         await fireAlerts({ id: r.institution_id, name: r.institution_name, alert_webhook_url: r.alert_webhook_url }, r, trigger);
+        // C9 — a held incident now PAST its SLA that no one has resolved is escalated ONCE: routed to the
+        // on-call responder (if unassigned) and an escalation alert fired. Routing up instead of waiting.
+        if (state === "breached" && !r.escalated_at) {
+          const oc = await currentOnCall();
+          const esc = await store.escalateIncident(r.institution_id, r.id, { note: "auto-escalated: held past SLA with no resolution", assignTo: oc ? oc.id : null });
+          if (esc) {
+            await fireAlerts({ id: r.institution_id, name: r.institution_name, alert_webhook_url: r.alert_webhook_url }, r, "escalation");
+            await store.logAccess({ institutionId: r.institution_id, actorKind: "system", actor: "escalation", incidentId: r.id, action: "incident_escalated", detail: `${r.ref} held past SLA${oc ? ` → on-call ${oc.username}` : ""}` }).catch(() => {});
+          }
+        }
       }
     } catch (e) {
       console.warn("[sla-sweep] failed:", e.message);
@@ -175,6 +185,7 @@ function rowToView(row) {
     assignedAnalystId: row.assigned_analyst_id ?? null,
     sla: { dueAt: row.sla_due_at, state: slaState(row) },
     enrichment: row.enrichment ?? null,
+    escalated: Boolean(row.escalated_at),
   };
 }
 
@@ -184,6 +195,18 @@ function rowToState(row) {
     incident: { id: row.ref, summary: row.summary, target: row.target, severity: row.severity, detectedAt: toIso(row.detected_at), rule: row.rule, sources: row.sources ?? [] },
     decision: row.decision, approval: row.approval ?? null, action: row.action ?? null,
   };
+}
+
+// C9 — the current on-call responder (global soc_settings pointer), or null.
+async function currentOnCall() {
+  const s = await store.getSetting("on_call").catch(() => null);
+  if (!s || !s.analystId) return null;
+  const a = await store.getAnalystById(s.analystId).catch(() => null);
+  // Fail-safe: if the on-call analyst was deleted or demoted to a read-only viewer after being set, treat
+  // as no on-call — a routed/escalated incident then WAITS in the shared queue rather than dead-lettering
+  // to someone who cannot act on it. (Set-time already rejects a viewer; this covers demote-after-set.)
+  if (!a || !canMutate(a.role)) return null;
+  return a;
 }
 
 async function createGovernedIncident(inst, canonical) {
@@ -228,7 +251,18 @@ async function createGovernedIncident(inst, canonical) {
     const finalRow = updated ?? (await store.get(inst.id, row.id));
     // Alert when a new incident needs a human — i.e. governance HELD it for approval. Fire-and-forget:
     // webhook round-trips must not add latency to ingest. fireAlerts never throws and records its own outcome.
-    if (finalRow && finalRow.status === "held") void fireAlerts(inst, finalRow, "new_incident");
+    if (finalRow && finalRow.status === "held") {
+      void fireAlerts(inst, finalRow, "new_incident");
+      // C9 — route to the current on-call responder so a held incident is OWNED, not orphaned in the queue.
+      if (!finalRow.assigned_analyst_id) {
+        const oc = await currentOnCall();
+        if (oc) {
+          await store.assignIncident(inst.id, finalRow.id, oc.id).catch(() => {});
+          finalRow.assigned_analyst_id = oc.id;
+          await store.logAccess({ institutionId: inst.id, actorKind: "system", actor: "routing", incidentId: finalRow.id, action: "incident_routed", detail: `auto-assigned to on-call ${oc.username}` }).catch(() => {});
+        }
+      }
+    }
     return { row: finalRow, created: true };
   } catch (e) {
     await store.setStatus(inst.id, row.id, "failed").catch(() => {});
@@ -629,6 +663,21 @@ const server = http.createServer(async (req, res) => {
     const isApi = p.startsWith("/api/");
     const analyst = isApi ? await currentAnalyst(req) : null;
     if (isApi && !analyst) return sendJSON(res, 401, { error: "authentication required" });
+    if (analyst) {
+      // C8 — load this analyst's client scope ([] = unscoped = all clients).
+      analyst.scopeIds = await store.analystScopes(analyst.id);
+      // C8 — viewer is READ-ONLY: block every operator mutation (GET is always allowed; auth/logout exempt).
+      if (req.method !== "GET" && !p.startsWith("/api/auth/") && !canMutate(analyst.role)) {
+        return sendJSON(res, 403, { error: "your role is viewer — read-only access" });
+      }
+      // C8 — a scoped analyst may only touch their assigned clients. Central guard over every
+      // /api/institutions/:slug/* route (reads AND writes). Unknown slug falls through to the route's 404.
+      const im = p.match(/^\/api\/institutions\/([^/]+)(?:\/|$)/);
+      if (im && analyst.scopeIds.length) {
+        const si = await store.getInstitutionBySlug(im[1]);
+        if (si && !analyst.scopeIds.includes(si.id)) return sendJSON(res, 403, { error: "outside your assigned clients" });
+      }
+    }
     // CSRF defense-in-depth atop SameSite=Strict: refuse a cross-origin state-changing request.
     if (isApi && req.method !== "GET") {
       const origin = req.headers.origin;
@@ -637,8 +686,8 @@ const server = http.createServer(async (req, res) => {
 
     // Unified cross-client triage queue — every client's incidents in one prioritized view (the SOC queue).
     if (req.method === "GET" && p === "/api/incidents") {
-      const rows = await store.listAll({ limit: url.searchParams.get("limit") });
-      const total = await store.countIncidents();
+      const rows = await store.listAll({ limit: url.searchParams.get("limit"), scopeIds: analyst.scopeIds });
+      const total = await store.countIncidents(analyst.scopeIds);
       return sendJSON(res, 200, {
         incidents: rows.map((row) => ({ ...rowToView(row), institution: { name: row.institution_name, slug: row.institution_slug } })),
         total, truncated: total > rows.length, // never let a capped queue read as "all clear"
@@ -652,14 +701,23 @@ const server = http.createServer(async (req, res) => {
       if (slug && slug !== "__all__") {
         const inst = await store.getInstitutionBySlug(slug);
         if (!inst) return sendJSON(res, 404, { error: `unknown institution "${slug}"` });
+        // C8 scope guard: a query-param client selector must NOT bypass per-client scope. institutionId
+        // takes precedence over scopeIds in store.metrics, so an out-of-scope slug here would leak another
+        // tenant's aggregates — refuse it (the path-guard covers /api/institutions/:slug but not ?slug=).
+        if (analyst.scopeIds.length && !analyst.scopeIds.includes(inst.id)) return sendJSON(res, 403, { error: "outside your assigned clients" });
         institutionId = inst.id; custom = inst.sla_windows || null;
       }
       // Resolved windows = defaults overlaid with this client's contracted overrides (if any).
-      return sendJSON(res, 200, { metrics: await store.metrics({ institutionId }), slaWindows: { ...SLA_MINUTES, ...(custom || {}) }, slaContracted: Boolean(custom) });
+      return sendJSON(res, 200, { metrics: await store.metrics({ institutionId, scopeIds: analyst.scopeIds }), slaWindows: { ...SLA_MINUTES, ...(custom || {}) }, slaContracted: Boolean(custom) });
     }
 
     if (p === "/api/institutions") {
-      if (req.method === "GET") return sendJSON(res, 200, { institutions: await store.listInstitutions() });
+      // C8: a scoped analyst only sees (and can select) their assigned clients — don't leak the full roster.
+      if (req.method === "GET") {
+        const all = await store.listInstitutions();
+        const list = analyst.scopeIds.length ? all.filter((i) => analyst.scopeIds.includes(i.id)) : all;
+        return sendJSON(res, 200, { institutions: list });
+      }
       if (req.method === "POST") {
         if (analyst.role !== "lead") return sendJSON(res, 403, { error: "only a lead can add a client institution" });
         const b = await body(req);
@@ -706,11 +764,52 @@ const server = http.createServer(async (req, res) => {
     if (p === "/api/analysts") {
       if (req.method === "GET") return sendJSON(res, 200, { analysts: await store.listAnalysts(), me: publicAnalyst(analyst) });
     }
+
+    // ---- C8/C9: team admin (roles + scopes), on-call ----
+    // Team view: analysts with role + scopes, the client list, and the current on-call (lead-only).
+    if (req.method === "GET" && p === "/api/team") {
+      if (analyst.role !== "lead") return sendJSON(res, 403, { error: "only a lead can manage the team" });
+      const onCall = await currentOnCall();
+      return sendJSON(res, 200, {
+        analysts: await store.listAnalystsWithScopes(),
+        institutions: (await store.listInstitutions()).map((i) => ({ slug: i.slug, name: i.name })),
+        onCall: onCall ? { id: onCall.id, username: onCall.username, displayName: onCall.display_name } : null,
+      });
+    }
+    // Set an analyst's client scope (lead-only). Body: { slugs: [...] }; [] = unscoped (all clients).
+    m = p.match(/^\/api\/analysts\/([^/]+)\/scopes$/);
+    if (req.method === "POST" && m) {
+      if (analyst.role !== "lead") return sendJSON(res, 403, { error: "only a lead can set an analyst's client scope" });
+      if (!(await store.getAnalystById(m[1]))) return sendJSON(res, 404, { error: "analyst not found" });
+      const b = await body(req);
+      const slugs = Array.isArray(b.slugs) ? b.slugs : [];
+      const ids = [];
+      for (const s of slugs) { const si = await store.getInstitutionBySlug(String(s)); if (si) ids.push(si.id); }
+      await store.setAnalystScopes(m[1], ids);
+      await store.logAccess({ actorKind: "analyst", actor: analyst.username, action: "scope_change", detail: `${m[1]} → ${ids.length ? slugs.join(", ") : "all clients"}` }).catch(() => {});
+      return sendJSON(res, 200, { ok: true, scopes: slugs });
+    }
+    // On-call: who is responsible right now. GET any operator; POST lead-only.
+    if (p === "/api/on-call") {
+      if (req.method === "GET") { const oc = await currentOnCall(); return sendJSON(res, 200, { onCall: oc ? { id: oc.id, username: oc.username, displayName: oc.display_name } : null }); }
+      if (req.method === "POST") {
+        if (analyst.role !== "lead") return sendJSON(res, 403, { error: "only a lead can set the on-call responder" });
+        const b = await body(req);
+        const target = b.analystId ? await store.getAnalystById(b.analystId) : null;
+        if (b.analystId && !target) return sendJSON(res, 400, { error: "unknown analyst" });
+        // C9: on-call must be able to ACT — a read-only viewer would silently dead-letter every routed/
+        // escalated incident. Refuse it at set-time (the one place we can prevent the dead-letter).
+        if (target && !canMutate(target.role)) return sendJSON(res, 400, { error: "a viewer is read-only and cannot be on-call — choose a junior, senior, or lead" });
+        await store.setSetting("on_call", b.analystId ? { analystId: b.analystId } : null);
+        await store.logAccess({ actorKind: "analyst", actor: analyst.username, action: "on_call_set", detail: target ? `on-call → ${target.username}` : "on-call cleared" }).catch(() => {});
+        return sendJSON(res, 200, { onCall: target ? { id: target.id, username: target.username, displayName: target.display_name } : null });
+      }
+    }
     m = p.match(/^\/api\/analysts\/([^/]+)\/role$/);
     if (req.method === "POST" && m) {
       if (analyst.role !== "lead") return sendJSON(res, 403, { error: "only a lead can change an analyst's role (the earned-autonomy ladder)" });
       const b = await body(req);
-      if (!["junior", "senior", "lead"].includes(b.role)) return sendJSON(res, 400, { error: "role must be junior, senior, or lead" });
+      if (!ROLES.includes(b.role)) return sendJSON(res, 400, { error: "role must be viewer, junior, senior, or lead" });
       let updated;
       try { updated = await store.setAnalystRole(m[1], b.role); }
       catch (e) { if (e.code === "LAST_LEAD") return sendJSON(res, 409, { error: "cannot demote the last lead — promote another lead first" }); throw e; }
@@ -978,10 +1077,14 @@ const server = http.createServer(async (req, res) => {
       if (slug && slug !== "__all__") {
         const inst = await store.getInstitutionBySlug(slug);
         if (!inst) return sendJSON(res, 404, { error: `unknown institution "${slug}"` });
+        // C8 scope guard (see /api/metrics): institutionId overrides scopeIds in searchEvents, so an
+        // out-of-scope ?institution= would leak another tenant's raw telemetry. Refuse it.
+        if (analyst.scopeIds.length && !analyst.scopeIds.includes(inst.id)) return sendJSON(res, 403, { error: "outside your assigned clients" });
         institutionId = inst.id;
       }
       const result = await store.searchEvents({
         institutionId,
+        scopeIds: analyst.scopeIds,
         eventType: url.searchParams.get("eventType") || null,
         field: url.searchParams.get("field") || null,
         value: url.searchParams.get("value"),

@@ -140,23 +140,27 @@ export class IncidentStore {
 
   // Cross-institution triage view (operators see every tenant — this is the unified SOC queue).
   // Prioritizes what needs action: awaiting-approval first, then by severity, then SLA urgency. Capped.
-  async listAll({ limit = 300 } = {}) {
+  async listAll({ limit = 300, scopeIds = null } = {}) {
     const n = Math.min(Math.max(Number(limit) || 300, 1), 1000);
+    const scoped = scopeIds && scopeIds.length;
+    const params = scoped ? [n, scopeIds] : [n];
     const sql = `
       SELECT i.*, inst.name AS institution_name, inst.slug AS institution_slug
       FROM incidents i JOIN institutions inst ON inst.id = i.institution_id
+      ${scoped ? "WHERE i.institution_id = ANY($2)" : ""}
       ORDER BY
         (i.status = 'held') DESC,
         CASE lower(i.severity) WHEN 'critical' THEN 4 WHEN 'high' THEN 3 WHEN 'medium' THEN 2 ELSE 1 END DESC,
         i.sla_due_at ASC NULLS LAST,
         i.created_at DESC
       LIMIT $1`;
-    return (await this.db.query(sql, [n])).rows;
+    return (await this.db.query(sql, params)).rows;
   }
 
   // Total incidents visible to the operator (for the triage view's truncation signal — so a capped
   // queue is never mistaken for "all clear"). Runs under the same RLS scope as listAll.
-  async countIncidents() {
+  async countIncidents(scopeIds = null) {
+    if (scopeIds && scopeIds.length) return (await this.db.query("SELECT count(*)::int AS n FROM incidents WHERE institution_id = ANY($1)", [scopeIds])).rows[0].n;
     return (await this.db.query("SELECT count(*)::int AS n FROM incidents")).rows[0].n;
   }
 
@@ -164,9 +168,10 @@ export class IncidentStore {
   // capped triage queue). institutionId scopes to one client. SLA outcome + time-to-contain use the STABLE
   // containment time (approval timestamp, falling back to updated_at). No MTTD: we have alert-arrival time,
   // not breach-start, so "mean time to detect" would be fabricated — we don't report it.
-  async metrics({ institutionId = null } = {}) {
-    const where = institutionId ? "WHERE institution_id = $1" : "";
-    const params = institutionId ? [institutionId] : [];
+  async metrics({ institutionId = null, scopeIds = null } = {}) {
+    let where = "", params = [];
+    if (institutionId) { where = "WHERE institution_id = $1"; params = [institutionId]; }
+    else if (scopeIds && scopeIds.length) { where = "WHERE institution_id = ANY($1)"; params = [scopeIds]; }
     const counts = (await this.db.query(`
       SELECT count(*)::int AS total,
         count(*) FILTER (WHERE status='held')::int      AS awaiting,
@@ -190,7 +195,7 @@ export class IncidentStore {
       SELECT count(*)::int AS n,
         EXTRACT(EPOCH FROM percentile_cont(0.5) WITHIN GROUP (ORDER BY (coalesce((approval->>'at')::timestamptz, updated_at) - detected_at)))::bigint AS median_s,
         EXTRACT(EPOCH FROM avg(coalesce((approval->>'at')::timestamptz, updated_at) - detected_at))::bigint AS mean_s
-      FROM incidents WHERE status='resolved'${institutionId ? " AND institution_id = $1" : ""}`, params)).rows[0];
+      FROM incidents WHERE status='resolved'${institutionId ? " AND institution_id = $1" : (params.length ? " AND institution_id = ANY($1)" : "")}`, params)).rows[0];
     return { counts, mttr };
   }
 
@@ -514,7 +519,7 @@ export class IncidentStore {
   async openIncidentsForSweep() {
     return (await this.db.query(
       `SELECT i.id, i.institution_id, i.ref, i.severity, i.summary, i.target, i.status,
-              i.detected_at, i.sla_due_at, i.approval, i.updated_at,
+              i.detected_at, i.sla_due_at, i.approval, i.updated_at, i.escalated_at, i.assigned_analyst_id,
               inst.name AS institution_name, inst.alert_webhook_url
          FROM incidents i JOIN institutions inst ON inst.id = i.institution_id
         WHERE i.status IN ('ingesting','held','approving') AND i.sla_due_at IS NOT NULL`)).rows;
@@ -655,11 +660,12 @@ export class IncidentStore {
   // Search raw events (A6). All filters optional; operator-scope (institutionId null = across clients).
   // Keyset pagination by id DESC (beforeId = last id seen). field+value does an exact data->>field match;
   // q is a free-text ILIKE over the event's data. Returns { events, nextCursor }.
-  async searchEvents({ institutionId = null, eventType = null, field = null, value = null, q = null, since = null, until = null, limit = 50, beforeId = null } = {}) {
+  async searchEvents({ institutionId = null, scopeIds = null, eventType = null, field = null, value = null, q = null, since = null, until = null, limit = 50, beforeId = null } = {}) {
     const params = [];
     const p = (v) => { params.push(v); return `$${params.length}`; };
     const conds = [];
     if (institutionId) conds.push(`e.institution_id = ${p(institutionId)}`);
+    else if (scopeIds && scopeIds.length) conds.push(`e.institution_id = ANY(${p(scopeIds)})`);
     if (eventType) conds.push(`e.event_type = ${p(eventType)}`);
     if (field && value != null && value !== "") conds.push(`e.data->>${p(String(field))} = ${p(String(value))}`);
     if (q) conds.push(`e.data::text ILIKE ${p("%" + String(q) + "%")}`);
@@ -853,6 +859,56 @@ export class IncidentStore {
           SELECT 1 FROM posture_reports r
           WHERE r.institution_id = i.id AND r.cadence = $1
             AND r.created_at > now() - make_interval(days => $2))`, [cadence, intervalDays])).rows;
+  }
+
+  // ---- RBAC scoping + on-call + escalation (C8/C9) ----
+
+  // The institution ids an analyst is scoped to. [] = UNSCOPED (all clients) — the default.
+  async analystScopes(analystId) {
+    return (await this.db.query("SELECT institution_id FROM analyst_scopes WHERE analyst_id = $1", [analystId])).rows.map((r) => r.institution_id);
+  }
+
+  // Replace an analyst's scope set (lead-only, from the Team admin). [] clears → unscoped (all clients).
+  async setAnalystScopes(analystId, institutionIds) {
+    return this.db.withTx(async (c) => {
+      await c.query("DELETE FROM analyst_scopes WHERE analyst_id = $1", [analystId]);
+      for (const iid of [...new Set(institutionIds || [])]) {
+        await c.query("INSERT INTO analyst_scopes (analyst_id, institution_id) VALUES ($1,$2) ON CONFLICT DO NOTHING", [analystId, iid]);
+      }
+      return institutionIds || [];
+    });
+  }
+
+  // Analysts + their role + scope slugs, for the Team admin view.
+  async listAnalystsWithScopes() {
+    const rows = (await this.db.query("SELECT id, username, display_name, role FROM analysts ORDER BY role DESC, username")).rows;
+    const scopes = (await this.db.query(`
+      SELECT s.analyst_id, i.slug FROM analyst_scopes s JOIN institutions i ON i.id = s.institution_id`)).rows;
+    const byAnalyst = {};
+    for (const s of scopes) (byAnalyst[s.analyst_id] ??= []).push(s.slug);
+    return rows.map((a) => ({ id: a.id, username: a.username, displayName: a.display_name, role: a.role, scopes: byAnalyst[a.id] || [] }));
+  }
+
+  async getSetting(key) { return (await this.db.query("SELECT value FROM soc_settings WHERE key = $1", [key])).rows[0]?.value ?? null; }
+  async setSetting(key, value) {
+    await this.db.query(
+      `INSERT INTO soc_settings (key, value, updated_at) VALUES ($1,$2, now())
+       ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now()`, [key, JSON.stringify(value)]);
+    return value;
+  }
+
+  // Escalate a still-held incident ONCE (guarded on escalated_at IS NULL + an open status). Optionally
+  // (re)assign it to a responder if currently unassigned. Returns the row, or null if not escalatable.
+  async escalateIncident(institutionId, id, { note, assignTo } = {}) {
+    const r = await this.db.query(
+      `UPDATE incidents
+         SET escalated_at = now(), escalation_note = $3,
+             assigned_analyst_id = COALESCE(assigned_analyst_id, $4),
+             updated_at = updated_at   -- do NOT bump updated_at: it anchors the SLA resolution time
+       WHERE institution_id = $1 AND id = $2 AND escalated_at IS NULL AND status IN ('held','approving','ingesting')
+       RETURNING *`,
+      [institutionId, id, note ?? null, assignTo ?? null]);
+    return r.rows[0] ?? null;
   }
 }
 

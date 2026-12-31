@@ -14,6 +14,7 @@ let auditOpen = false;   // the operator audit log is showing (lead only)
 let eventsOpen = false;  // the event-search surface is showing
 let eventsCtx = null;    // pivot context { incidentRef, rule, entity } when viewing a detection's triggering events
 let eventsState = { filters: {}, nextCursor: null, rows: [] }; // event-search paging state
+let teamOpen = false;    // the team/RBAC + on-call admin is showing (lead only)
 
 async function api(method, path, body) {
   const r = await fetch(path, { method, credentials: "same-origin", headers: { "content-type": "application/json" }, body: body ? JSON.stringify(body) : undefined });
@@ -21,7 +22,7 @@ async function api(method, path, body) {
 }
 
 // Earned-autonomy ladder — mirrors src/auth.js (the SERVER enforces; this only reflects it in the UI).
-const RANK = { junior: 1, senior: 2, lead: 3 };
+const RANK = { viewer: 0, junior: 1, senior: 2, lead: 3 };
 const NEED = { low: 1, medium: 1, high: 2, critical: 3 };
 const canApprove = (role, sev) => (RANK[role] ?? 0) >= (NEED[String(sev).toLowerCase()] ?? 3);
 const minRoleFor = (sev) => ["junior", "senior", "lead"].find((r) => RANK[r] >= (NEED[String(sev).toLowerCase()] ?? 3)) || "lead";
@@ -44,20 +45,27 @@ async function boot() {
   if (!cfg.live) live.style.filter = "grayscale(.5)";
 
   await loadInstitutions("__all__");
-  $("#inst").onchange = () => { currentSlug = $("#inst").value; selected = null; metricsOpen = false; onboardState = null; auditOpen = false; eventsOpen = false; eventsCtx = null; refresh(); };
+  $("#inst").onchange = () => { currentSlug = $("#inst").value; selected = null; metricsOpen = false; onboardState = null; auditOpen = false; eventsOpen = false; eventsCtx = null; teamOpen = false; refresh(); };
 
   const ro = (await api("GET", "/api/analysts")).body;
   roster = ro.analysts || [];
   rosterById = Object.fromEntries(roster.map((a) => [a.id, a.displayName || a.display_name || a.username]));
 
-  const clearModes = () => { metricsOpen = false; onboardState = null; auditOpen = false; eventsOpen = false; eventsCtx = null; };
-  $("#simulate").onclick = simulate;
-  $("#simAttack").onclick = simulateAttack;
-  $("#metricsBtn").onclick = () => { clearModes(); metricsOpen = true; selected = null; renderQueue(); renderMetrics(); };
+  const clearModes = () => { metricsOpen = false; onboardState = null; auditOpen = false; eventsOpen = false; eventsCtx = null; teamOpen = false; };
   $("#eventsBtn").onclick = () => { clearModes(); eventsOpen = true; selected = null; renderQueue(); renderEvents(); };
+  $("#metricsBtn").onclick = () => { clearModes(); metricsOpen = true; selected = null; renderQueue(); renderMetrics(); };
+  // viewer is read-only: hide the mutating demo/action controls (the server also enforces this).
+  if (me.role === "viewer") {
+    for (const id of ["#simulate", "#simAttack"]) { const b = $(id); if (b) b.hidden = true; }
+    const rc = $("#whoRole"); if (rc) rc.title = "read-only access";
+  } else {
+    $("#simulate").onclick = simulate;
+    $("#simAttack").onclick = simulateAttack;
+  }
   if (me.role === "lead") {
     const ob = $("#onboardBtn"); ob.hidden = false; ob.onclick = () => { clearModes(); renderOnboard(true); };
     const ab = $("#auditBtn"); ab.hidden = false; ab.onclick = () => { clearModes(); auditOpen = true; selected = null; renderQueue(); renderAudit(); };
+    const tb = $("#teamBtn"); tb.hidden = false; tb.onclick = () => { clearModes(); teamOpen = true; selected = null; renderQueue(); renderTeam(); };
   }
   await refresh();
 }
@@ -107,6 +115,7 @@ async function refresh() {
   $("#queueHead").textContent = `Triage queue — ${scope}${held ? ` · ${held} awaiting approval` : ""}${trunc}`;
   renderQueue();
   if (onboardState) renderOnboard(false);
+  else if (teamOpen) renderTeam();
   else if (eventsOpen) renderEvents();
   else if (auditOpen) renderAudit();
   else if (metricsOpen) renderMetrics();
@@ -140,6 +149,10 @@ const STATUS = {
 };
 function sourceLabel(s) { return ({ crowdstrike: "CrowdStrike Falcon", generic: "Direct / webhook", "veriark-detection": "Veriark detection rule" })[s] || s || "—"; }
 function detectChip(i) { return i.incident && i.incident.source === "veriark-detection" ? `<span class="dchip">⬡ detection</span>` : ""; }
+// C9: a held incident that breached SLA with no resolution is auto-escalated to on-call — surface it loudly.
+function escChip(i) { return i.escalated ? `<span class="dchip esc" title="Auto-escalated: held past SLA">⬆ escalated</span>` : ""; }
+// C8: a viewer has read-only access. The server enforces this; the UI just doesn't show dead action controls.
+const readOnly = () => me && me.role === "viewer";
 function badge(st) { const [c, t] = STATUS[st] || ["b-rejected", String(st).toUpperCase()]; return `<span class="badge ${c}">${t}</span>`; }
 
 // --- plain-language translation: never show internal tokens/codes on the glass (USER-GRADE Pillar 4) ---
@@ -200,10 +213,10 @@ function renderQueue() {
       <span class="sev ${esc(i.incident.severity)}" aria-hidden="true"></span>
       <div><div class="t">${esc(i.incident.summary)}</div>
         <div class="m"><b class="client">${esc(i.institution ? i.institution.name : "")}</b> · ${esc(i.ref)} · ${esc(i.incident.target)} · ${esc(i.incident.severity)}${i.assignedAnalystId ? ` · <span class="assignee">${esc(rosterById[i.assignedAnalystId] || "assigned")}</span>` : ""}</div></div>
-      <div class="r">${badge(i.status)}${slaChip(i.sla)}${detectChip(i)}${intelChip(i.enrichment)}</div>
+      <div class="r">${badge(i.status)}${slaChip(i.sla)}${escChip(i)}${detectChip(i)}${intelChip(i.enrichment)}</div>
     </div>`).join("");
   for (const el of list.querySelectorAll(".inc")) {
-    const open = () => { metricsOpen = false; onboardState = null; auditOpen = false; eventsOpen = false; eventsCtx = null; selected = el.dataset.id; renderQueue(); renderDetail(incidents.find((i) => i.id === selected)); };
+    const open = () => { metricsOpen = false; onboardState = null; auditOpen = false; eventsOpen = false; eventsCtx = null; teamOpen = false; selected = el.dataset.id; renderQueue(); renderDetail(incidents.find((i) => i.id === selected)); };
     el.onclick = open;
     el.onkeydown = (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); open(); } };
   }
@@ -261,6 +274,13 @@ function qaCard(i) {
 // Case card — assignment + append-only activity notes (operational; never in the client report/evidence).
 function caseCard(i) {
   const assigned = i.assignedAnalystId;
+  // viewer: read-only — show the assignee and notes, but no assign/take controls or note composer.
+  if (readOnly()) {
+    return `<div class="card"><h3>Case</h3>
+      <div class="kv"><span class="l">Assigned to</span><span class="v">${assigned ? esc(rosterById[assigned] || "assigned") : "Unassigned"}</span></div>
+      <div class="caselabel">Activity notes</div>
+      <div class="notes" id="notesList"><div class="note muted">Loading…</div></div></div>`;
+  }
   const opts = `<option value="">Unassigned</option>` + roster.map((a) => {
     const name = esc(a.displayName || a.display_name || a.username);
     const you = me && a.id === me.id ? " (you)" : "";
@@ -295,7 +315,9 @@ function renderDetail(i) {
   let action = "";
   if (i.status === "held") {
     const allowed = canApprove(me.role, i.incident.severity);
-    const controls = allowed
+    const controls = readOnly()
+      ? `<div class="gatenote">Your role is <b>viewer</b> — read-only access. You can review this incident but cannot approve or decline it.</div>`
+      : allowed
       ? `<div class="actions"><button class="btn primary" id="approve">✔ Approve containment</button><button class="btn danger" id="reject">Decline — take no action</button></div>`
       : `<div class="gatenote">Approving a <b>${esc(i.incident.severity)}</b> containment requires a <b>${esc(minRoleFor(i.incident.severity))}</b> — your role is <b>${esc(me.role)}</b>. The incident stays held for a higher-level analyst. You can still decline.</div>
          <div class="actions"><button class="btn danger" id="reject">Decline — take no action</button></div>`;
@@ -315,7 +337,7 @@ function renderDetail(i) {
   }
 
   d.innerHTML = `
-    <div class="card"><h3>Incident ${esc(i.ref)} ${badge(i.status)} ${slaChip(i.sla)}</h3>
+    <div class="card"><h3>Incident ${esc(i.ref)} ${badge(i.status)} ${slaChip(i.sla)} ${escChip(i)}</h3>
       <div class="kv"><span class="l">Detection</span><span class="v">${esc(i.incident.rule)}</span></div>
       <div class="kv"><span class="l">Affected asset</span><span class="v">${esc(i.incident.target)} (${esc(i.incident.severity)})</span></div>
       <div class="kv"><span class="l">Summary</span><span class="v">${esc(i.incident.summary)}</span></div>
@@ -391,7 +413,9 @@ function pbStepRow(i, run, s) {
   const eligible = canApprove(me.role, sev);
   let right = "";
   if (s.status === "held") {
-    right = eligible
+    right = readOnly()
+      ? `<div class="pbgate">Held — read-only (viewer)</div>`
+      : eligible
       ? `<div class="pbacts"><button class="btn primary sm" data-approve="${s.id}">Approve</button><button class="btn sm" data-skip="${s.id}">Skip</button></div>`
       : `<div class="pbgate">Needs a ${esc(minRoleFor(sev))} to approve · <button class="btn sm" data-skip="${s.id}">Skip</button></div>`;
   } else if (s.status === "done") {
@@ -914,6 +938,80 @@ function renderAuditView(rows, v) {
     if (vb) vb.outerHTML = `<div class="verifybar checking"><span class="vicon">⏳</span><span class="vmain">Re-verifying the chain…</span></div>`;
     const res = await api("GET", "/api/audit/verify");
     renderAuditView(rows, res.body && res.body.result);
+  };
+}
+
+// ---- C8/C9: team admin (roles + per-client scope) + on-call responder (lead only) ----
+const ROLE_OPTS = ["viewer", "junior", "senior", "lead"];
+const ROLE_BLURB = {
+  viewer: "read-only — can review everything, cannot approve, decline, assign, or note",
+  junior: "can approve low/medium containment; high/critical escalate up",
+  senior: "can approve up to high; critical escalates to a lead",
+  lead: "full authority + QA sign-off, team admin, on-call",
+};
+async function renderTeam() {
+  const el = $("#detail");
+  el.innerHTML = `<div class="teamwrap"><div class="teamhead"><h3>Team &amp; on-call</h3></div><div class="note muted">Loading team…</div></div>`;
+  const d = (await api("GET", "/api/team")).body;
+  if (d.error) { el.innerHTML = `<div class="teamwrap"><div class="teamhead"><h3>Team &amp; on-call</h3></div><div class="gatenote">${esc(d.error)}</div></div>`; return; }
+  const analysts = d.analysts || [];
+  const insts = d.institutions || [];
+  const onCallId = d.onCall ? d.onCall.id : null;
+
+  const onCallBanner = `<div class="oncallbar">
+    <span class="ocicon">📟</span>
+    <div><div class="ocmain">On-call responder: <b>${d.onCall ? esc(d.onCall.displayName || d.onCall.username) : "— none set —"}</b></div>
+    <div class="ocsub">New held incidents auto-route here, and an incident held past its SLA auto-escalates to this responder. ${d.onCall ? "" : "With no on-call set, held incidents wait in the shared queue."}</div></div></div>`;
+
+  const rows = analysts.map((a) => {
+    const you = a.id === me.id ? ` <span class="ymark">(you)</span>` : "";
+    const roleSel = `<select class="roleSel" data-id="${esc(a.id)}" aria-label="Role for ${esc(a.username)}">${ROLE_OPTS.map((r) => `<option value="${r}"${r === a.role ? " selected" : ""}>${r}</option>`).join("")}</select>`;
+    const scopeBoxes = insts.length
+      ? insts.map((i) => `<label class="scopechk"><input type="checkbox" class="scopeBox" data-id="${esc(a.id)}" value="${esc(i.slug)}"${(a.scopes || []).includes(i.slug) ? " checked" : ""}> ${esc(i.name)}</label>`).join("")
+      : `<span class="muted">no clients yet</span>`;
+    const scopeState = (a.scopes || []).length ? `${a.scopes.length} client${a.scopes.length === 1 ? "" : "s"}` : `<span class="scopeall">all clients</span>`;
+    const ocRadio = `<label class="ocpick"><input type="radio" name="oncall" class="ocBox" value="${esc(a.id)}"${a.id === onCallId ? " checked" : ""}> on-call</label>`;
+    return `<div class="teamrow">
+      <div class="trname">${esc(a.displayName || a.username)}${you}<div class="truser">@${esc(a.username)}</div></div>
+      <div class="trrole">${roleSel}<div class="trblurb" data-id="${esc(a.id)}">${esc(ROLE_BLURB[a.role] || "")}</div></div>
+      <div class="trscope"><div class="scopestate" data-id="${esc(a.id)}">Scope: ${scopeState}</div><div class="scopeboxes">${scopeBoxes}</div><div class="scopehint">none checked = unscoped (sees all clients)</div></div>
+      <div class="troncall">${ocRadio}</div>
+    </div>`;
+  }).join("");
+
+  el.innerHTML = `<div class="teamwrap">
+    <div class="teamhead"><h3>Team &amp; on-call</h3><span style="font-size:12px;color:var(--faint)">${analysts.length} operator${analysts.length === 1 ? "" : "s"}</span></div>
+    ${onCallBanner}
+    <div class="teamnote">Roles are the earned-autonomy ladder — a higher role can approve more consequential containment. <b>Client scope</b> restricts an analyst to the clients they're assigned (reads and actions both); unscoped analysts see every client. Changes are recorded in the audit log. Every control here is lead-only and enforced server-side.</div>
+    <div class="teamtable">
+      <div class="teamrow teamhdr"><div>Operator</div><div>Role</div><div>Client scope</div><div>On-call</div></div>
+      ${rows}
+    </div>
+    <div class="ocpick ocnone"><label><input type="radio" name="oncall" class="ocBox" value=""${onCallId ? "" : " checked"}> no on-call set</label></div>
+  </div>`;
+
+  // role change
+  for (const s of el.querySelectorAll(".roleSel")) s.onchange = async () => {
+    s.disabled = true;
+    const r = await api("POST", `/api/analysts/${s.dataset.id}/role`, { role: s.value });
+    s.disabled = false;
+    if (r.body.error) { showError(r.body.error); return renderTeam(); }
+    const blurb = el.querySelector(`.trblurb[data-id="${s.dataset.id}"]`); if (blurb) blurb.textContent = ROLE_BLURB[s.value] || "";
+  };
+  // scope change — collect all checked boxes for this analyst and replace the set
+  for (const c of el.querySelectorAll(".scopeBox")) c.onchange = async () => {
+    const id = c.dataset.id;
+    const slugs = [...el.querySelectorAll(`.scopeBox[data-id="${id}"]`)].filter((x) => x.checked).map((x) => x.value);
+    const r = await api("POST", `/api/analysts/${id}/scopes`, { slugs });
+    if (r.body.error) { showError(r.body.error); return renderTeam(); }
+    const st = el.querySelector(`.scopestate[data-id="${id}"]`);
+    if (st) st.innerHTML = `Scope: ${slugs.length ? `${slugs.length} client${slugs.length === 1 ? "" : "s"}` : `<span class="scopeall">all clients</span>`}`;
+  };
+  // on-call change
+  for (const o of el.querySelectorAll(".ocBox")) o.onchange = async () => {
+    const r = await api("POST", "/api/on-call", { analystId: o.value || null });
+    if (r.body.error) { showError(r.body.error); return renderTeam(); }
+    renderTeam();
   };
 }
 

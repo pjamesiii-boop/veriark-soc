@@ -59,8 +59,8 @@ _Last graded: 2026-12-30, at commit after per-engagement SLA windows (`7278685`)
 | C5 | Incident & SLA-breach alerting / notification (operators + per-engagement client) | ✅ | `notify.js`, `alerts` table (010), `fireAlerts` + advisory-locked SLA sweep, SSRF-guarded webhooks, lead editor + per-incident Notifications line |
 | C6 | Client onboarding UI (institution + first user + engagement, no CLI) | ✅ | lead-only 5-step wizard: create tenant → reveal-once ingest token → engagement terms → client login (one-time password) → send-a-test-alert go-live; `POST /:slug/clients`, server-validated slug |
 | C7 | Operator action audit (complete, reviewable, tamper-evident) | ✅ | every consequential action logged (approve/reject/qa/assign/note/onboard/offboard/role/login/logout/engagement/alert); hash-chained (edit/reorder/delete detected) with the head sealed to Raptor's independent append-only ledger (external witness vs a wholesale re-chain); lead-only global audit view + watchable integrity check (`/api/audit`, `/api/audit/verify`, migration 011) |
-| C8 | RBAC depth (roles, scoping, least privilege UI) | 🟡 | junior/senior/lead + severity ladder; no custom roles/scopes |
-| C9 | Ticketing / escalation / on-call & shift coverage | ⛔ | no escalation or coverage model |
+| C8 | RBAC depth (roles, scoping, least privilege UI) | ✅ | read-only `viewer` role below junior + per-client analyst SCOPING (`analyst_scopes`, migration 016; no rows = unscoped = all); enforced server-side on reads AND mutations — central `/api/institutions/:slug` guard, scopeIds filtering on the triage queue/count/metrics/events, query-param (`?slug=`/`?institution=`) selectors scope-checked, institutions roster scoped; viewer blocked from every non-GET + read-only UI; lead-only Team admin (role selector, scope checkboxes); every change audited |
+| C9 | Ticketing / escalation / on-call & shift coverage | ✅ | lead-set current on-call responder (`soc_settings` KV, migration 016); new held incidents auto-route to on-call; advisory-locked SLA sweep auto-escalates a held-and-breaching incident ONCE (atomic `escalated_at IS NULL` guard — stamps escalation, assigns to on-call if unassigned without stealing an owner, fires an escalation alert, audits) without bumping the SLA anchor; viewer refused as on-call + demote-after-set fail-safe (routing no-ops to the queue, never dead-letters); `⬆ escalated` chip in queue + detail |
 
 ## D. Client-facing surface & reporting
 
@@ -98,9 +98,9 @@ _Last graded: 2026-12-30, at commit after per-engagement SLA windows (`7278685`)
 6. ~~A4 Detection/correlation rules (SIEM-lite)~~ ✅ shipped 2026-12-30
 7. ~~A6 Searchable event/log store~~ ✅ shipped 2026-12-30 — **Tier 2 complete**
 
-**Tier 3 — Reporting & governance surface:**
+**Tier 3 — Reporting & governance surface:** ✅ complete
 8. ~~D5 Scheduled exec/posture reporting~~ ✅ shipped 2026-12-30
-9. **C8 RBAC depth · C9 ticketing/escalation/coverage** ← next
+9. ~~C8 RBAC depth · C9 ticketing/escalation/coverage~~ ✅ shipped 2026-12-30 — **Tier 3 complete**
 
 **Tier 4 — Frontier leapfrog (best-in-class, the differentiation):**
 10. B7 Governed agentic SOC
