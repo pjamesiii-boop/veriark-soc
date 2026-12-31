@@ -27,6 +27,7 @@ import { rulesForEventType, detectKey, detectionCatalogue, getRule, parseDetectK
 import { MockIntelProvider, ProcuredIntelProvider, enrichIndicators } from "./intel.js";
 import { Notifier, alertPayload, webhookBlockedReason } from "./notify.js";
 import { buildReport, renderReportHTML } from "./report.js";
+import { buildPostureContent, renderPostureHTML } from "./posture.js";
 import { TRUST_FLOOR } from "./trust-floor.js";
 import { hashPassword, verifyPassword, newSessionToken, sessionTokenHash, canApprove, minRoleFor, canQA, genTempPassword, MAX_PASSWORD_LEN } from "./auth.js";
 
@@ -286,6 +287,48 @@ async function runDetection(inst, events) {
     }
   }
   return raised;
+}
+
+// ---- D5: posture reports ----
+// Aggregate a client's posture over [since, until), seal it as a recomputable hash, anchor the hash to
+// Raptor's append-only ledger (like per-incident evidence), and persist. Returns the stored report row.
+async function generatePostureReport(inst, { since, until, cadence = "on_demand", generatedBy = null }) {
+  const agg = await store.postureAggregate(inst.id, since, until);
+  const content = buildPostureContent(inst, agg, { start: since, end: until, generatedAt: new Date().toISOString() });
+  const ev = new EvidencePackage(content); // recomputable SHA-256 over the content
+  let anchored = false, anchorNote = "no live ledger connected — integrity is local-only";
+  if (live) {
+    try {
+      await gov.ingestEvents("veriark-soc", randomUUID(), [
+        { event_type: "posture_report_emitted", event_payload: { institution: inst.slug, hash: ev.hash, period_start: since, period_end: until }, idempotency_key: `posture:${inst.id}:${until}` },
+      ]);
+      anchored = true; anchorNote = null;
+    } catch (e) { anchorNote = `ANCHOR FAILED: ${e.message}`; }
+  }
+  const row = await store.createPostureReport(inst.id, { periodStart: since, periodEnd: until, cadence, content, hash: ev.hash, anchored, anchorNote, generatedBy });
+  await store.logAccess({ institutionId: inst.id, actorKind: generatedBy ? "analyst" : "system", actor: generatedBy || "scheduler", action: "posture_report_generated", detail: `${cadence} · ${String(since).slice(0, 10)}→${String(until).slice(0, 10)}` }).catch(() => {});
+  return row;
+}
+
+// Scheduled: generate due weekly/monthly reports for clients whose engagement set a cadence.
+async function runReportSweep() {
+  for (const [cadence, days] of [["weekly", 7], ["monthly", 30]]) {
+    let due = [];
+    try { due = await store.institutionsDueForReport(cadence, days); } catch (e) { console.warn("[report-sweep] due check:", e.message); continue; }
+    for (const inst of due) {
+      const until = new Date(); const since = new Date(until.getTime() - days * 86_400_000);
+      try { await generatePostureReport(inst, { since: since.toISOString(), until: until.toISOString(), cadence, generatedBy: "scheduler" }); }
+      catch (e) { console.warn(`[report-sweep] ${inst.slug}:`, e.message); }
+    }
+  }
+}
+
+function reportRowView(r) {
+  return { id: r.id, periodStart: r.period_start, periodEnd: r.period_end, cadence: r.cadence, hash: r.hash, anchored: r.anchored, anchorNote: r.anchor_note, generatedBy: r.generated_by, createdAt: r.created_at };
+}
+// Rehydrate a stored report row into the shape renderPostureHTML expects (content + metadata).
+function postureReportForRender(r) {
+  return { id: r.id, content: r.content, hash: r.hash, anchored: r.anchored, anchorNote: r.anchor_note, cadence: r.cadence, generatedBy: r.generated_by, createdAt: r.created_at };
 }
 
 // ---- governed playbooks (SOAR) orchestration ----
@@ -565,6 +608,18 @@ const server = http.createServer(async (req, res) => {
         if (mm[2] === ".html") { res.writeHead(200, { "content-type": "text/html; charset=utf-8" }); return res.end(renderReportHTML(report)); }
         return sendJSON(res, 200, { report });
       }
+      // D5 — the client's own posture reports (periodic, verifiable).
+      if (req.method === "GET" && p === "/api/portal/posture-reports") {
+        return sendJSON(res, 200, { reports: (await store.listPostureReports(client.institution_id)).map(reportRowView) });
+      }
+      const pm = p.match(/^\/api\/portal\/posture-reports\/([^/]+?)(\.html)?$/);
+      if (req.method === "GET" && pm) {
+        const rep = await store.getPostureReport(client.institution_id, pm[1]);
+        if (!rep) return sendJSON(res, 404, { error: "report not found" });
+        await store.logAccess({ institutionId: client.institution_id, actorKind: "client", actor: client.username, action: "viewed_posture_report", detail: rep.id }).catch(() => {});
+        if (pm[2] === ".html") { res.writeHead(200, { "content-type": "text/html; charset=utf-8" }); return res.end(renderPostureHTML(postureReportForRender(rep))); }
+        return sendJSON(res, 200, { report: { ...reportRowView(rep), content: rep.content } });
+      }
       return sendJSON(res, 404, { error: "not found" });
     }
 
@@ -705,7 +760,13 @@ const server = http.createServer(async (req, res) => {
             alertWebhookUrl = raw;
           }
         }
-        const updated = await store.setEngagement(m[1], { dataResidency: b.dataResidency, accessScope: b.accessScope, retentionDays: b.retentionDays, dpaVersion: b.dpaVersion, slaWindows, alertWebhookUrl });
+        // Posture-report cadence (D5): off | weekly | monthly.
+        let reportCadence;
+        if (b.reportCadence !== undefined) {
+          if (!["off", "weekly", "monthly"].includes(b.reportCadence)) return sendJSON(res, 400, { error: "reportCadence must be off, weekly, or monthly" });
+          reportCadence = b.reportCadence;
+        }
+        const updated = await store.setEngagement(m[1], { dataResidency: b.dataResidency, accessScope: b.accessScope, retentionDays: b.retentionDays, dpaVersion: b.dpaVersion, slaWindows, alertWebhookUrl, reportCadence });
         if (!updated) return sendJSON(res, 404, { error: "institution not found" });
         const detailMsg = b.alertWebhookUrl !== undefined ? (alertWebhookUrl ? "client alert webhook set" : "client alert webhook cleared")
           : b.slaWindows !== undefined ? "SLA windows updated" : (b.dpaVersion ? `DPA ${b.dpaVersion}` : "terms updated");
@@ -950,6 +1011,31 @@ const server = http.createServer(async (req, res) => {
       });
       return sendJSON(res, 200, { events: result.events, rule: { key: rule.key, name: rule.name, windowMin: rule.windowMin }, entity: parsed.entity });
     }
+
+    // ---- D5: posture reports (operator) ----
+    m = p.match(/^\/api\/institutions\/([^/]+)\/posture-reports$/);
+    if (m) {
+      const inst = await store.getInstitutionBySlug(m[1]);
+      if (!inst) return sendJSON(res, 404, { error: `unknown institution "${m[1]}"` });
+      if (req.method === "GET") return sendJSON(res, 200, { reports: (await store.listPostureReports(inst.id)).map(reportRowView) });
+      if (req.method === "POST") {
+        const b = await body(req);
+        const days = Number(b.periodDays);
+        const windowDays = Number.isInteger(days) && days >= 1 && days <= 366 ? days : 30;
+        const until = new Date(); const since = new Date(until.getTime() - windowDays * 86_400_000);
+        const row = await generatePostureReport(inst, { since: since.toISOString(), until: until.toISOString(), cadence: "on_demand", generatedBy: analyst.username });
+        return sendJSON(res, 201, { report: reportRowView(row) });
+      }
+    }
+    m = p.match(/^\/api\/institutions\/([^/]+)\/posture-reports\/([^/]+?)(\.html)?$/);
+    if (req.method === "GET" && m) {
+      const inst = await store.getInstitutionBySlug(m[1]);
+      if (!inst) return sendJSON(res, 404, { error: `unknown institution "${m[1]}"` });
+      const rep = await store.getPostureReport(inst.id, m[2]);
+      if (!rep) return sendJSON(res, 404, { error: "report not found" });
+      if (m[3] === ".html") { res.writeHead(200, { "content-type": "text/html; charset=utf-8" }); return res.end(renderPostureHTML(postureReportForRender(rep))); }
+      return sendJSON(res, 200, { report: { ...reportRowView(rep), content: rep.content } });
+    }
     // Demo: generate a burst of raw auth-failure events from one source so the brute-force rule fires and
     // the SOC raises its OWN incident (operator-triggered, mirrors "simulate alert").
     m = p.match(/^\/api\/institutions\/([^/]+)\/simulate-attack$/);
@@ -1111,6 +1197,11 @@ const auditAnchorMs = Number(process.env.SOC_AUDIT_ANCHOR_MS || 60_000);
 await checkpointAudit();
 const auditAnchorer = setInterval(() => { checkpointAudit(); }, auditAnchorMs);
 auditAnchorer.unref();
+// D5: generate due weekly/monthly posture reports. On boot + every SOC_REPORT_SWEEP_MS (default 6h).
+const reportSweepMs = Number(process.env.SOC_REPORT_SWEEP_MS || 6 * 3600_000);
+await runReportSweep().catch(() => {});
+const reportSweeper = setInterval(() => { runReportSweep().catch(() => {}); }, reportSweepMs);
+reportSweeper.unref();
 server.listen(PORT, HOST, () => {
   console.log(`\n⟦ Veriark SOC console ⟧ ${live ? "LIVE — governing via " + baseUrl : "STUB — no RAPTOR_API_KEY"}`);
   console.log(`  persistent · multi-tenant · operator-authed · open  http://localhost:${PORT}\n`);

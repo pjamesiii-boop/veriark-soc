@@ -445,7 +445,7 @@ export class IncidentStore {
 
   // ---- Phase 6: engagement / DPA terms, access logging, retention ----
 
-  async setEngagement(slug, { dataResidency, accessScope, retentionDays, dpaVersion, slaWindows, alertWebhookUrl } = {}) {
+  async setEngagement(slug, { dataResidency, accessScope, retentionDays, dpaVersion, slaWindows, alertWebhookUrl, reportCadence } = {}) {
     const setSla = slaWindows !== undefined;                    // explicitly provided (an object to set, or null to clear→defaults)
     const slaJson = setSla && slaWindows ? JSON.stringify(slaWindows) : null;
     const setAlert = alertWebhookUrl !== undefined;            // provided (a URL to set, or null/"" to clear→operator-only)
@@ -458,16 +458,17 @@ export class IncidentStore {
          dpa_version    = COALESCE($5, dpa_version),
          dpa_accepted_at = CASE WHEN $5 IS NOT NULL AND $5 IS DISTINCT FROM dpa_version THEN now() ELSE dpa_accepted_at END,
          sla_windows    = CASE WHEN $6 THEN $7::jsonb ELSE sla_windows END,
-         alert_webhook_url = CASE WHEN $8 THEN $9 ELSE alert_webhook_url END
+         alert_webhook_url = CASE WHEN $8 THEN $9 ELSE alert_webhook_url END,
+         report_cadence = COALESCE($10, report_cadence)
        WHERE slug = $1
-       RETURNING id, name, slug, data_residency, access_scope, retention_days, dpa_version, dpa_accepted_at, sla_windows, alert_webhook_url`,
-      [slug, dataResidency ?? null, accessScope ?? null, retentionDays ?? null, dpaVersion ?? null, setSla, slaJson, setAlert, alertUrl]);
+       RETURNING id, name, slug, data_residency, access_scope, retention_days, dpa_version, dpa_accepted_at, sla_windows, alert_webhook_url, report_cadence`,
+      [slug, dataResidency ?? null, accessScope ?? null, retentionDays ?? null, dpaVersion ?? null, setSla, slaJson, setAlert, alertUrl, reportCadence ?? null]);
     return r.rows[0] ?? null;
   }
 
   async getEngagement(institutionId) {
     return (await this.db.query(
-      `SELECT name, slug, data_residency, access_scope, retention_days, dpa_version, dpa_accepted_at, sla_windows, alert_webhook_url
+      `SELECT name, slug, data_residency, access_scope, retention_days, dpa_version, dpa_accepted_at, sla_windows, alert_webhook_url, report_cadence
          FROM institutions WHERE id = $1`, [institutionId])).rows[0] ?? null;
   }
 
@@ -782,6 +783,76 @@ export class IncidentStore {
       "UPDATE playbook_runs SET status = $3, updated_at = now() WHERE institution_id = $1 AND id = $2 RETURNING *",
       [institutionId, runId, status]);
     return r.rows[0] ?? null;
+  }
+
+  // ---- posture reports (D5) ----
+
+  // Aggregate a client's security posture over [since, until) (by incident/record creation time). Honest:
+  // SLA uses the concluded-incident denominator (met + contained-late/failed); no fabricated MTTD.
+  async postureAggregate(institutionId, since, until) {
+    const P = [institutionId, since, until];
+    const inc = (await this.db.query(`
+      SELECT count(*)::int AS total,
+        count(*) FILTER (WHERE status='resolved')::int AS contained,
+        count(*) FILTER (WHERE status='rejected')::int AS declined,
+        count(*) FILTER (WHERE status='denied')::int   AS blocked,
+        count(*) FILTER (WHERE status='failed')::int   AS failed,
+        count(*) FILTER (WHERE status IN ('held','approving','ingesting'))::int AS open,
+        count(*) FILTER (WHERE source='veriark-detection')::int AS detections,
+        count(*) FILTER (WHERE lower(severity)='critical')::int AS sev_critical,
+        count(*) FILTER (WHERE lower(severity)='high')::int     AS sev_high,
+        count(*) FILTER (WHERE lower(severity)='medium')::int   AS sev_medium,
+        count(*) FILTER (WHERE lower(severity)='low')::int      AS sev_low,
+        count(*) FILTER (WHERE status='resolved' AND coalesce((approval->>'at')::timestamptz, updated_at) <= sla_due_at)::int AS sla_met,
+        -- HONEST denominator — MUST match store.metrics: contained-late OR failed OR still-open-past-due.
+        -- A client-facing report must never read more favorably than the operator's own dashboard.
+        count(*) FILTER (WHERE
+          (status='resolved' AND coalesce((approval->>'at')::timestamptz, updated_at) > sla_due_at)
+          OR status='failed'
+          OR (status IN ('held','approving') AND now() > sla_due_at))::int AS sla_breached
+      FROM incidents WHERE institution_id=$1 AND created_at >= $2 AND created_at < $3`, P)).rows[0];
+    const mttr = (await this.db.query(`
+      SELECT count(*)::int AS n,
+        EXTRACT(EPOCH FROM avg(coalesce((approval->>'at')::timestamptz, updated_at) - detected_at))::bigint AS mean_s,
+        EXTRACT(EPOCH FROM percentile_cont(0.5) WITHIN GROUP (ORDER BY (coalesce((approval->>'at')::timestamptz, updated_at) - detected_at)))::bigint AS median_s
+      FROM incidents WHERE institution_id=$1 AND status='resolved' AND created_at >= $2 AND created_at < $3`, P)).rows[0];
+    const pbRuns = (await this.db.query(`SELECT count(*)::int AS n FROM playbook_runs WHERE institution_id=$1 AND created_at >= $2 AND created_at < $3`, P)).rows[0].n;
+    const pbSteps = (await this.db.query(`SELECT count(*)::int AS n FROM playbook_steps WHERE institution_id=$1 AND status='done' AND created_at >= $2 AND created_at < $3`, P)).rows[0].n;
+    const alertsSent = (await this.db.query(`SELECT count(*)::int AS n FROM alerts WHERE institution_id=$1 AND status='sent' AND created_at >= $2 AND created_at < $3`, P)).rows[0].n;
+    const approvals = (await this.db.query(`SELECT count(*)::int AS n FROM access_log WHERE institution_id=$1 AND action IN ('approve','playbook_step_approved') AND at >= $2 AND at < $3`, P)).rows[0].n;
+    const topAssets = (await this.db.query(`SELECT target, count(*)::int AS n FROM incidents WHERE institution_id=$1 AND created_at >= $2 AND created_at < $3 GROUP BY target ORDER BY n DESC, target LIMIT 5`, P)).rows;
+    return { incidents: inc, mttr, playbookRuns: pbRuns, playbookStepsExecuted: pbSteps, alertsSent, consequentialApprovals: approvals, topAssets };
+  }
+
+  async createPostureReport(institutionId, { periodStart, periodEnd, cadence, content, hash, anchored, anchorNote, generatedBy }) {
+    const r = await this.db.query(
+      `INSERT INTO posture_reports (institution_id, period_start, period_end, cadence, content, hash, anchored, anchor_note, generated_by)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING *`,
+      [institutionId, periodStart, periodEnd, cadence || "on_demand", JSON.stringify(content), hash, !!anchored, anchorNote ?? null, generatedBy ?? null]);
+    return r.rows[0];
+  }
+
+  async listPostureReports(institutionId, limit = 50) {
+    const n = Math.min(Math.max(Number(limit) || 50, 1), 200);
+    return (await this.db.query(
+      `SELECT id, period_start, period_end, cadence, hash, anchored, anchor_note, generated_by, created_at
+         FROM posture_reports WHERE institution_id = $1 ORDER BY period_end DESC LIMIT $2`, [institutionId, n])).rows;
+  }
+
+  async getPostureReport(institutionId, id) {
+    return (await this.db.query(
+      "SELECT * FROM posture_reports WHERE institution_id = $1 AND id = $2", [institutionId, id])).rows[0] ?? null;
+  }
+
+  // Institutions whose cadence is due: no report of that cadence with period_end within the last interval.
+  async institutionsDueForReport(cadence, intervalDays) {
+    return (await this.db.query(`
+      SELECT i.id, i.slug, i.name FROM institutions i
+      WHERE i.report_cadence = $1
+        AND NOT EXISTS (
+          SELECT 1 FROM posture_reports r
+          WHERE r.institution_id = i.id AND r.cadence = $1
+            AND r.created_at > now() - make_interval(days => $2))`, [cadence, intervalDays])).rows;
   }
 }
 

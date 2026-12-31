@@ -17,7 +17,25 @@ async function boot() {
   $("#who").hidden = false;
   $("#logout").onclick = async () => { await api("POST", "/api/portal/logout"); location.reload(); };
   await load();
+  await loadReports();
   await loadCommitments();
+}
+
+// D5 — the client's periodic, verifiable security-posture reports.
+async function loadReports() {
+  const el = $("#reports");
+  if (!el) return;
+  const reports = ((await api("GET", "/api/portal/posture-reports")).body || {}).reports || [];
+  if (!reports.length) { el.hidden = true; return; }
+  el.hidden = false;
+  const fmtD = (t) => new Date(t).toLocaleDateString(undefined, { year: "numeric", month: "short", day: "2-digit" });
+  el.innerHTML = `<h2>Security posture reports</h2>
+    <div class="reps">${reports.map((r) => `
+      <a class="rep" href="/api/portal/posture-reports/${esc(r.id)}.html" target="_blank" rel="noopener">
+        <div class="rt">${esc(fmtD(r.periodStart))} – ${esc(fmtD(r.periodEnd))}</div>
+        <div class="rm">${esc(r.cadence === "on_demand" ? "on demand" : r.cadence)} · ${r.anchored ? "✓ sealed to ledger" : "integrity local-only"}</div>
+        <span class="ro">Open ↗</span>
+      </a>`).join("")}</div>`;
 }
 
 async function loadCommitments() {

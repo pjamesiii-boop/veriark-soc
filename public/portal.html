@@ -59,6 +59,15 @@
   .commit .muted{color:var(--muted);font-size:13px;margin-top:14px}
   .commit a{color:var(--navy2);font-weight:600}
   @media(max-width:620px){.terms{grid-template-columns:1fr}}
+  .reports{margin-top:36px;border-top:1px solid var(--line);padding-top:26px}
+  .reports h2{font-size:13px;letter-spacing:.1em;text-transform:uppercase;color:var(--navy2);margin:0 0 14px}
+  .reps{display:flex;flex-direction:column;gap:10px}
+  .rep{display:flex;align-items:center;gap:14px;background:#fff;border:1px solid var(--line);border-radius:10px;padding:14px 16px;text-decoration:none;color:inherit}
+  .rep:hover{border-color:var(--navy2)}
+  .rep .rt{font-weight:700;font-size:15px}
+  .rep .rm{font-size:12.5px;color:var(--muted);flex:1}
+  .rep .ro{color:var(--navy2);font-weight:600;font-size:13px}
+  @media(max-width:620px){.rep{flex-wrap:wrap}.rep .rm{flex-basis:100%}}
 </style>
 </head>
 <body>
@@ -71,6 +80,7 @@
     <h1 id="head">Your security incidents</h1>
     <p class="intro">This is a live, verifiable record of the security operations Veriark runs on your behalf. Every resolved incident carries a tamper-evident evidence report your board or auditor can trust.</p>
     <div id="list"></div>
+    <section id="reports" class="reports" hidden></section>
     <section id="commit" class="commit" hidden></section>
   </main>
 

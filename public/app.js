@@ -531,6 +531,8 @@ async function renderMetrics() {
   // Alerting config is lead-only + per-client, so only fetch it when we'll render the editor.
   const eng = (single && isLead) ? (await api("GET", `/api/institutions/${encodeURIComponent(currentSlug)}/engagement`)).body.engagement : null;
   const cfg = (single && isLead) ? (await api("GET", "/api/config")).body : {};
+  // Posture reports are per-client (any operator may generate/view).
+  const postReports = single ? (((await api("GET", `/api/institutions/${encodeURIComponent(currentSlug)}/posture-reports`)).body || {}).reports || []) : [];
   const scope = currentSlug === "__all__" ? "All clients" : ((institutions.find((i) => i.slug === currentSlug) || {}).name || currentSlug);
   const concluded = (c.sla_met || 0) + (c.sla_breached || 0);
   const pct = concluded ? Math.round((c.sla_met / concluded) * 100) : null;
@@ -567,6 +569,25 @@ async function renderMetrics() {
         <span class="slamsg" id="alertMsg"></span>
       </div>
     </form>` : ``;
+  // Posture reports (D5) — single-client only.
+  const fmtDS = (t) => new Date(t).toLocaleDateString(undefined, { year: "numeric", month: "short", day: "2-digit" });
+  const postRows = postReports.length ? postReports.map((r) => `
+      <tr><td>${esc(fmtDS(r.periodStart))} – ${esc(fmtDS(r.periodEnd))}</td>
+        <td>${esc(r.cadence === "on_demand" ? "on demand" : r.cadence)}</td>
+        <td>${r.anchored ? `<span class="s-ok">✓ sealed</span>` : `<span class="s-bad">⚠ local</span>`}</td>
+        <td>${esc(r.generatedBy || "—")}</td>
+        <td><a class="btn sm" href="/api/institutions/${esc(currentSlug)}/posture-reports/${esc(r.id)}.html" target="_blank" rel="noopener">Open ↗</a></td></tr>`).join("")
+    : `<tr><td colspan="5" style="color:var(--faint);padding:14px">No posture reports yet — generate one.</td></tr>`;
+  const cadenceSel = isLead ? `<label class="postcad">Auto-generate <select id="postCadence">${["off", "weekly", "monthly"].map((v) => `<option value="${v}"${eng && eng.report_cadence === v ? " selected" : ""}>${v}</option>`).join("")}</select></label>` : "";
+  const postureCard = single ? `<div class="postcard">
+    <div class="mlabel">Posture reports <span class="mhint">periodic, verifiable, client-facing deliverable</span></div>
+    <div class="postgen">
+      <select id="postDays"><option value="7">Last 7 days</option><option value="30" selected>Last 30 days</option><option value="90">Last 90 days</option></select>
+      <button class="btn primary" id="postGen">Generate report</button>${cadenceSel}<span class="wizmsg" id="postMsg"></span>
+    </div>
+    <table class="audtable" style="margin-top:12px"><thead><tr><th>Period</th><th>Cadence</th><th>Integrity</th><th>By</th><th></th></tr></thead><tbody>${postRows}</tbody></table>
+    <div class="audnote" style="margin-top:8px">Each report aggregates this client's real posture over the window and is sealed as a recomputable hash anchored to Raptor — a tamper-evident artifact the client can open in their portal.</div>
+  </div>` : ``;
   el.innerHTML = `<div class="metrics">
     <div class="mhead">Operational metrics — ${esc(scope)}</div>
     <div class="mgrid">
@@ -602,7 +623,22 @@ async function renderMetrics() {
     <div class="mnote"><b>${esc(slaLabel)}:</b> critical ${esc(win.critical ?? 15)}m · high ${esc(win.high ?? 60)}m · medium ${esc(win.medium ?? 240)}m · low ${esc(win.low ?? 1440)}m. ${esc(slaTail)} Time to respond is measured from alert detection, not breach start — we don't report a fabricated "mean time to detect."</div>
     ${editor}
     ${alertEditor}
+    ${postureCard}
   </div>`;
+
+  const postGen = $("#postGen");
+  if (postGen) postGen.onclick = async () => {
+    const msg = $("#postMsg"); msg.textContent = "Generating…"; msg.className = "wizmsg"; postGen.disabled = true;
+    const r = await api("POST", `/api/institutions/${encodeURIComponent(currentSlug)}/posture-reports`, { periodDays: Number($("#postDays").value) });
+    if (r.status >= 400) { postGen.disabled = false; msg.textContent = (r.body && r.body.error) || `error ${r.status}`; msg.className = "wizmsg bad"; return; }
+    await renderMetrics();
+    if (r.body && r.body.report) window.open(`/api/institutions/${encodeURIComponent(currentSlug)}/posture-reports/${r.body.report.id}.html`, "_blank", "noopener");
+  };
+  const postCad = $("#postCadence");
+  if (postCad) postCad.onchange = async () => {
+    const r = await api("POST", `/api/institutions/${encodeURIComponent(currentSlug)}/engagement`, { reportCadence: postCad.value });
+    if (r.status >= 400) showError((r.body && r.body.error) || "could not set cadence");
+  };
 
   const aform = $("#alertForm");
   if (aform) {

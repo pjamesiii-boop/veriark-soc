@@ -70,7 +70,7 @@ _Last graded: 2026-12-30, at commit after per-engagement SLA windows (`7278685`)
 | D2 | Per-incident verifiable report (recomputable hash) | ✅ | `report.js`, `/report(.html)` |
 | D3 | Data governance: DPA terms, retention enforcement, access log | ✅ | migration 006, engagement, purge |
 | D4 | Published trust floor (guarantees, gates, what we will NOT do) | ✅ | `trust-floor.js`, `trust.html` |
-| D5 | Scheduled periodic exec/posture reporting (weekly/monthly, anchored) | ⛔ | only per-incident reports exist |
+| D5 | Scheduled periodic exec/posture reporting (weekly/monthly, anchored) | ✅ | per-client posture report over a window (incidents+outcomes, honest SLA, Veriark detections, governed playbook runs, alerting, governance posture) sealed as a recomputable hash anchored to Raptor; on-demand + per-engagement cadence sweep; branded printable HTML in operator Metrics + client portal (migration 015) |
 
 ## E. Platform, security & frontier
 
@@ -99,8 +99,8 @@ _Last graded: 2026-12-30, at commit after per-engagement SLA windows (`7278685`)
 7. ~~A6 Searchable event/log store~~ ✅ shipped 2026-12-30 — **Tier 2 complete**
 
 **Tier 3 — Reporting & governance surface:**
-8. **D5 Scheduled exec/posture reporting** ← next
-9. C8 RBAC depth · C9 ticketing/escalation/coverage
+8. ~~D5 Scheduled exec/posture reporting~~ ✅ shipped 2026-12-30
+9. **C8 RBAC depth · C9 ticketing/escalation/coverage** ← next
 
 **Tier 4 — Frontier leapfrog (best-in-class, the differentiation):**
 10. B7 Governed agentic SOC
@@ -126,3 +126,6 @@ entity evaluation (adversarial D6, non-blocking). Detection windows use ingestio
 resist observed_at-backdating evasion; a bulk backfill therefore counts as a current burst (visible to
 an analyst, acceptable). **A6 event search** shares the same un-indexed `data->>field` / `ILIKE` scan
 cost (bounded by limit≤200 + keyset paging, no deep-offset) — the A4 index work covers it.
+**D5 report sweep** — `runReportSweep` has no cross-instance advisory lock, so two app instances could
+generate a duplicate posture report in the same window (harmless at single-instance scale; add a per-run
+lock or in-window dedup before horizontal scaling — adversarial D6, non-blocking).
