@@ -18,6 +18,7 @@ import { PlaybookEngine } from "./playbook.js";
 import { Investigator } from "./investigator.js";
 import { makeReasoner } from "./reasoner.js";
 import { makeRateLimiter } from "./ratelimit.js";
+import { EvidenceSigner, verifyEvidence } from "./crypto.js";
 import { getPlaybook, playbookCatalogue } from "./playbooks.js";
 import { MockSensor, ProcuredSensor } from "./sensor.js";
 import { EvidencePackage } from "./evidence.js";
@@ -55,12 +56,15 @@ const gov = live ? new RaptorClient({ baseUrl, apiKey }) : new StubGov();
 // Vendor-neutral response sensor, shared by the single-containment engine and the playbook engine.
 // Default = MockSensor (records, touches nothing); SOC_SENSOR=procured uses the inert real-connector seam.
 const sensor = process.env.SOC_SENSOR === "procured" ? new ProcuredSensor() : new MockSensor();
-const eng = new SOCEngine({ gov, sensor, ledgerEnabled: live, product: "veriark-soc", operation });
-const pbEngine = new PlaybookEngine({ gov, sensor, ledgerEnabled: live, product: "veriark-soc" });
+// E3 — crypto-agility: one signer per process hybrid-signs every evidence hash (Ed25519 + ML-DSA-65 when
+// the runtime supports PQC). Keys from env (stable published identity) or ephemeral demo keys at boot.
+const evidenceSigner = new EvidenceSigner();
+const eng = new SOCEngine({ gov, sensor, ledgerEnabled: live, product: "veriark-soc", operation, signer: evidenceSigner });
+const pbEngine = new PlaybookEngine({ gov, sensor, ledgerEnabled: live, product: "veriark-soc", signer: evidenceSigner });
 // B7 — governed agentic SOC. The reasoner is the live Claude agent when ANTHROPIC_API_KEY is set, else the
 // honest deterministic stub ("simulated analyst"). The Investigator has NO sensor: it cannot act.
 const reasoner = makeReasoner();
-const investigator = new Investigator({ gov, reasoner, ledgerEnabled: live, product: "veriark-soc" });
+const investigator = new Investigator({ gov, reasoner, ledgerEnabled: live, product: "veriark-soc", signer: evidenceSigner });
 const agentLive = reasoner.label !== "stub";
 // Per-operator rate limit on AI investigations — bounds aggregate metered model spend (adversarial D7:
 // the per-run tool budget caps one investigation's cost, not how many an analyst can fire). Single-process;
@@ -187,7 +191,10 @@ function rowToView(row) {
     const ev = new EvidencePackage(row.evidence.content);
     ev.anchored = row.evidence.anchored;
     ev.anchorNote = row.evidence.anchorNote ?? "";
-    evidence = { hash: ev.hash, storedHash: row.evidence.hash, anchored: ev.anchored, anchorNote: ev.anchorNote, verified: ev.hash === row.evidence.hash, content: ev.content };
+    const sigs = row.evidence.signatures ?? null;
+    const sigVerify = sigs ? verifyEvidence(sigs, row.evidence.hash, evidenceSigner.keyset()) : null;
+    evidence = { hash: ev.hash, storedHash: row.evidence.hash, anchored: ev.anchored, anchorNote: ev.anchorNote, verified: ev.hash === row.evidence.hash, content: ev.content,
+      signatures: sigs ? sigs.map((s) => ({ alg: s.alg, keyId: s.keyId })) : null, sigVerify };
   }
   return {
     id: row.id, ref: row.ref, execId: row.exec_id, operation: row.operation, status: row.status,
@@ -262,7 +269,10 @@ function investigationView(row) {
     id: row.id, execId: row.exec_id, status: row.status, disposition: row.disposition,
     confidence: row.confidence == null ? null : Number(row.confidence),
     assessment: row.assessment ?? null, toolCalls: row.tool_calls ?? [],
-    reasoner: row.reasoner, evidence: { hash: row.evidence_hash, anchored: row.anchored, anchorNote: row.anchor_note ?? "" },
+    reasoner: row.reasoner,
+    evidence: { hash: row.evidence_hash, anchored: row.anchored, anchorNote: row.anchor_note ?? "",
+      signatures: row.evidence_signatures ? row.evidence_signatures.map((s) => ({ alg: s.alg, keyId: s.keyId })) : null,
+      sigVerify: row.evidence_signatures ? verifyEvidence(row.evidence_signatures, row.evidence_hash, evidenceSigner.keyset()) : null },
     createdBy: row.created_by ?? null, createdAt: row.created_at,
   };
 }
@@ -595,6 +605,18 @@ const server = http.createServer(async (req, res) => {
     }
     // ---- public: the published trust floor (guarantees, human-gates, data handling, what we will NOT do) ----
     if (req.method === "GET" && p === "/api/trust-floor") return sendJSON(res, 200, { trustFloor: TRUST_FLOOR });
+    // ---- public: E3 evidence-signing public keys — so ANYONE can verify a Veriark evidence package
+    // OFFLINE (recompute the hash, then check the hybrid Ed25519 + ML-DSA-65 signatures) without trusting
+    // this server. Public keys are public by definition. (/.well-known alias for discoverability.) ----
+    if (req.method === "GET" && (p === "/api/evidence-keys" || p === "/.well-known/veriark-evidence-keys.json")) {
+      const ks = evidenceSigner.keyset();
+      return sendJSON(res, 200, {
+        ...ks,
+        note: ks.ephemeral
+          ? "EPHEMERAL demo key — regenerated each boot; not a stable published identity. Provision VERIARK_SIGNING_ED25519_PEM / _MLDSA_PEM for a durable key."
+          : "Stable published signing identity. Verify: recompute sha-256 over the evidence content, then verify each signature with the matching public key (SPKI DER, base64).",
+      });
+    }
     // ---- public: health check (DB reachable?) — for deploy/load-balancer probes ----
     if (req.method === "GET" && p === "/healthz") {
       try { await db.query("SELECT 1"); return sendJSON(res, 200, { ok: true, live, db: "ok" }); }
@@ -1402,6 +1424,8 @@ server.listen(PORT, HOST, () => {
   console.log(`\n⟦ Veriark SOC console ⟧ ${live ? "LIVE — governing via " + baseUrl : "STUB — no RAPTOR_API_KEY"}`);
   // B7 agent state — observable from logs so activation is verifiable without the authed UI.
   console.log(`⟦ AI agent ⟧ ${agentLive ? `LIVE — ${reasoner.label} (read-only; cannot act)` : "SIMULATED — no ANTHROPIC_API_KEY (deterministic stub)"}`);
+  { const s = evidenceSigner.summary(); // E3 crypto-agility state
+    console.log(`⟦ Evidence signing ⟧ ${s.hybrid ? "HYBRID " + s.algs.join(" + ") : s.algs.join(" + ") + " (classical-only — PQC " + (s.pqcAvailable ? "available" : "UNAVAILABLE in this runtime") + ")"} · key ${s.keyId}${s.ephemeral ? " (ephemeral demo key)" : " (provisioned)"}`); }
   console.log(`  persistent · multi-tenant · operator-authed · open  http://localhost:${PORT}\n`);
   // Raptor connectivity preflight — AFTER listen and NON-blocking, so a slow/hung Raptor can never gate
   // liveness (/healthz always answers). The client has a request timeout; this only WARNS. Read-only.

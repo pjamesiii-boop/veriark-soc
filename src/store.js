@@ -920,14 +920,14 @@ export class IncidentStore {
     const r = await this.db.query(
       `INSERT INTO investigations
          (institution_id, incident_id, exec_id, status, disposition, confidence, assessment, tool_calls,
-          evidence_hash, anchored, anchor_note, reasoner, created_by)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)
+          evidence_hash, anchored, anchor_note, reasoner, created_by, evidence_signatures)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)
        RETURNING *`,
       [institutionId, incidentId, rec.execId, rec.status, a.disposition ?? null,
        Number.isFinite(a.confidence) ? a.confidence : null,
        JSON.stringify(a), JSON.stringify(rec.toolCalls || []),
        rec.evidence?.hash ?? null, rec.evidence?.anchored ?? false, rec.evidence?.anchorNote ?? null,
-       rec.reasoner, rec.createdBy ?? null]);
+       rec.reasoner, rec.createdBy ?? null, rec.evidence?.signatures ? JSON.stringify(rec.evidence.signatures) : null]);
     return r.rows[0];
   }
 
@@ -962,8 +962,8 @@ function jsonOrNull(v) { return v == null ? null : JSON.stringify(v); }
 // `null`, which would make the post-restart integrity recompute report a FALSE tamper alarm.
 function evidenceJson(ev) {
   if (ev instanceof EvidencePackage) {
-    return { hash: ev.hash, anchored: ev.anchored, anchorNote: ev.anchorNote, content: canonicalize(ev.content) };
+    return { hash: ev.hash, anchored: ev.anchored, anchorNote: ev.anchorNote, signatures: ev.signatures ?? null, content: canonicalize(ev.content) };
   }
   const content = ev.content ?? ev;
-  return { hash: ev.hash, anchored: ev.anchored ?? false, anchorNote: ev.anchorNote ?? "", content: canonicalize(content) };
+  return { hash: ev.hash, anchored: ev.anchored ?? false, anchorNote: ev.anchorNote ?? "", signatures: ev.signatures ?? null, content: canonicalize(content) };
 }

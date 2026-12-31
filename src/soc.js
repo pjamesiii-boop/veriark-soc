@@ -31,13 +31,14 @@ export class SOCEngine {
   // ledgerEnabled: whether gov.ingestEvents should be used as a hard provenance anchor.
   // operation overrides the governed operation string sent to Raptor (default "soc.contain").
   // Used only to demonstrate the flow against a tenant whose policy permits a different op.
-  constructor({ gov, sensor, product = "veriark-soc", ledgerEnabled = true, operation = null }) {
+  constructor({ gov, sensor, product = "veriark-soc", ledgerEnabled = true, operation = null, signer = null }) {
     if (!gov) throw new Error("SOCEngine: a governor (governance client) is required");
     this.gov = gov;
     this.sensor = sensor;
     this.product = product;
     this.ledgerEnabled = ledgerEnabled;
     this.operation = operation;
+    this.signer = signer; // E3: hybrid-signs the evidence hash (crypto-agility). Optional — null = unsigned.
   }
 
   #autoSafe(action) { return AUTO_SAFE.has(action); }
@@ -128,6 +129,9 @@ export class SOCEngine {
     state.action = res;
     state.status = Status.RESOLVED;
     state.evidence = this.#buildEvidence(state);
+    // E3 — hybrid-sign the evidence hash (Ed25519 + ML-DSA-65) so authenticity survives a quantum
+    // adversary. Additive: signing never alters the hash or the anchor; unsigned if no signer.
+    if (this.signer) state.evidence.signatures = this.signer.sign(state.evidence.hash);
 
     // Anchor the evidence to Raptor's append-only ledger — the source of tamper-evidence. A
     // failure here is surfaced (not swallowed): the action happened, but the package is marked

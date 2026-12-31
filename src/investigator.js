@@ -20,7 +20,7 @@ export class Investigator {
   // reasoner: a Reasoner (StubReasoner | AnthropicReasoner) — the only non-deterministic part.
   // product: Raptor product_name. ledgerEnabled: anchor the investigation to the ledger.
   // toolBudget: max read-tool calls the agent may make (bounds cost + latency + blast radius of reads).
-  constructor({ gov, reasoner, product = "veriark-soc", ledgerEnabled = true, toolBudget = Number(process.env.SOC_AGENT_TOOL_BUDGET || 6) }) {
+  constructor({ gov, reasoner, product = "veriark-soc", ledgerEnabled = true, toolBudget = Number(process.env.SOC_AGENT_TOOL_BUDGET || 6), signer = null }) {
     if (!gov) throw new Error("Investigator: a governor is required");
     if (!reasoner) throw new Error("Investigator: a reasoner is required");
     this.gov = gov;
@@ -28,6 +28,7 @@ export class Investigator {
     this.product = product;
     this.ledgerEnabled = ledgerEnabled;
     this.toolBudget = toolBudget;
+    this.signer = signer; // E3: hybrid-signs the investigation evidence hash (crypto-agility).
     // NOTE: there is deliberately NO `sensor` here. The Investigator cannot contain, isolate, or act.
   }
 
@@ -108,6 +109,8 @@ export class Investigator {
       generatedAt: new Date().toISOString(),
     };
     const evidence = new EvidencePackage(content);
+    // E3 — hybrid-sign the AI investigation's reasoning hash (Ed25519 + ML-DSA-65). Additive; unsigned if no signer.
+    if (this.signer) evidence.signatures = this.signer.sign(evidence.hash);
 
     // 4) Anchor to the ledger. Unlike containment, an investigation is read-only analysis, so a failed
     // anchor does NOT refuse it — we record it honestly as not-sealed (never a false "anchored").

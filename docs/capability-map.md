@@ -78,7 +78,7 @@ _Last graded: 2026-12-30, at commit after per-engagement SLA windows (`7278685`)
 |---|---|---|---|
 | E1 | Multi-tenancy + RLS (app predicates + DB RLS, verified) | ✅ | migrations 004–007, verified behaviorally |
 | E2 | Health/liveness probe | ✅ | `GET /healthz` |
-| E3 | Post-quantum crypto-agility (dual-sign evidence, algorithm agility) | ⛔ | **frontier** — evidence is SHA-256 / Ed25519 only |
+| E3 | Post-quantum crypto-agility (dual-sign evidence, algorithm agility) | ✅ | every evidence package's SHA-256 hash is HYBRID-signed — classical **Ed25519** + post-quantum **ML-DSA-65** (NIST FIPS 204) — by a crypto-agility layer (`src/crypto.js`) that records the algorithm so verification dispatches on it and schemes rotate without breaking old evidence (SLH-DSA/ML-DSA-87/FN-DSA are a registry change). Signatures are ADDITIVE (outside the hashed content; the digest + ledger anchor are untouched; unsigned evidence stays valid). Wired into incident, playbook-step, and AI-investigation evidence. Public keys served at **`/api/evidence-keys`** (+ `/.well-known/`) so anyone verifies **offline**. Key seam: env-provisioned (`VERIARK_SIGNING_*`, stable identity) or ephemeral demo key, honestly labelled; `bin/gen-signing-keys.js` provisions. Requires Node ≥24.6/OpenSSL ≥3.5 (prod image bumped to `node:24-slim`); degrades to classical-only + says so on an older runtime. UI: "🛡 Post-quantum · ML-DSA-65 ✓" badge + offline-verify. 129 tests. |
 | E4 | ITDR (identity threat detection & response), governed-native | ⛔ | **frontier** |
 | E5 | CTEM / ASM / continuous exposure & vulnerability management, governed-native | ⛔ | **frontier** — confirmed absent (no CVE/scanner/exposure) |
 | E6 | In-app usage metering / billing surface | ⛔ | Raptor governs spend upstream; no in-app SOC billing view |
@@ -104,7 +104,7 @@ _Last graded: 2026-12-30, at commit after per-engagement SLA windows (`7278685`)
 
 **Tier 4 — Frontier leapfrog (best-in-class, the differentiation):**
 10. ~~B7 Governed agentic SOC~~ ✅ shipped 2026-12-30 — the AI investigates under the gate; it recommends, the human disposes
-11. E3 Post-quantum crypto-agility
+11. ~~E3 Post-quantum crypto-agility~~ ✅ shipped 2026-12-31 — hybrid Ed25519+ML-DSA-65 signed evidence, offline-verifiable, algorithm-agile
 12. E4 ITDR · E5 CTEM/ASM — governed-native
 
 **Deliberately deferred (named, not dropped):** A3 real containment connectors (vendor-neutral,
@@ -180,3 +180,27 @@ the choice is re-opened on the merits, not defended by inertia.
   *Sunset when* the app scales horizontally (>1 instance) — the per-process Map no longer bounds the fleet.
   Trigger ⇒ move the window to a shared store (the Postgres already in use, or Redis) keyed by analyst, or
   enforce at a gateway. Logged as the known limit of the single-instance control.
+
+### Sunset criteria — E3 post-quantum crypto-agility (migration 018, `src/crypto.js`)
+
+- **ML-DSA-65 as the PQC algorithm** (FIPS 204, NIST category 3). *Sunset when* NIST deprecates/flags FIPS 204,
+  OR a client/engagement mandates a different scheme (e.g. SLH-DSA/FIPS 205 for hash-based conservatism, or
+  FN-DSA once FIPS 206 finalizes, or ML-DSA-87 for category 5). Trigger ⇒ register the new algorithm in the
+  agility layer and sign with it; old evidence still verifies under its own recorded algorithm. (The whole
+  point of the layer is that this is a registry change, not a re-architecture.)
+- **Hybrid classical+PQC (Ed25519 + ML-DSA-65)** — belt-and-suspenders during the migration era. *Sunset to
+  PQC-only* when the ecosystem/NIST declares classical signatures deprecated (CNSA 2.0 timeline, ~2030–2033).
+  Trigger ⇒ drop Ed25519 from the signer. *Conversely*, keep hybrid (don't go PQC-only early) while PQC
+  implementations are still young — a classical signature is the fallback if an ML-DSA flaw surfaces.
+- **Ephemeral demo signing key** (generated each boot when `VERIARK_SIGNING_*` is unset). *Sunset when* a
+  durable key is provisioned (env present) — ephemeral keys can't verify evidence across reboots (keyId
+  rotates), so they are demo-only. Testable: `process.env.VERIARK_SIGNING_ED25519_PEM` present ⇒ stable.
+- **Sign-the-hash, no historical keyset** (verification uses the CURRENT published key; a rotated key yields
+  "unverifiable", honestly). *Sunset when* real clients + key rotation make cross-rotation verification
+  necessary. Trigger ⇒ publish a keyset HISTORY (keyId → public keys) at `/api/evidence-keys` so evidence
+  signed by a retired key still verifies. Noted as a deliberate v1 limit.
+- **`node:24-slim` base** (OpenSSL 3.5 for native ML-DSA). *Sunset at* Node 24 EOL → bump to the next LTS
+  with OpenSSL ≥3.5. Never downgrade below 24.6 or the signer silently loses PQC (boot-log would say so).
+- **SHA-256 content digest** (quantum-safe enough for integrity — Grover leaves ~128-bit preimage). *Sunset
+  when* a standard/client requires SHA-384+ or SHA-3 for margin. Trigger ⇒ the `digest()` alg is already
+  tagged, so new evidence records the new algorithm; old evidence verifies under `sha-256`.

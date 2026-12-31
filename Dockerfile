@@ -1,8 +1,10 @@
-# Veriark SOC — production container. Pinned Node 22 LTS, reproducible install, NON-ROOT, binds 0.0.0.0.
-# Connects to Postgres via VERIARK_SOC_DB / DATABASE_URL and to Raptor via RAPTOR_API_KEY.
-# In prod: run `npm run migrate` as the DB OWNER once, then run this container with SOC_SKIP_MIGRATE=1
-# connected as the non-bypassing app role (so Phase-5 RLS activates). See PRODUCTION.md.
-FROM node:22-slim
+# Veriark SOC — production container. Node 24 LTS (OpenSSL 3.5), reproducible install, NON-ROOT, binds 0.0.0.0.
+# Node >= 24.6 + OpenSSL >= 3.5 is REQUIRED for E3 post-quantum evidence signing (native ML-DSA-65 /
+# FIPS 204 via node:crypto). Node 22 shipped OpenSSL 3.0 which lacks ML-DSA — do NOT downgrade the base
+# below 24 or the evidence signer degrades to classical-only. Postgres via VERIARK_SOC_DB / DATABASE_URL;
+# Raptor via RAPTOR_API_KEY. In prod run migrations as DB OWNER once, then run with SOC_SKIP_MIGRATE=1
+# connected as the non-bypassing app role (so RLS activates). See PRODUCTION.md.
+FROM node:24-slim
 WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci --omit=dev --no-audit --no-fund

@@ -153,6 +153,33 @@ function detectChip(i) { return i.incident && i.incident.source === "veriark-det
 function escChip(i) { return i.escalated ? `<span class="dchip esc" title="Auto-escalated: held past SLA">⬆ escalated</span>` : ""; }
 // C8: a viewer has read-only access. The server enforces this; the UI just doesn't show dead action controls.
 const readOnly = () => me && me.role === "viewer";
+
+// E3: render an evidence package's hybrid signature (classical Ed25519 + post-quantum ML-DSA-65) + its
+// verification. "" when unsigned (older evidence). The post-quantum chip is the gasp: this evidence can't
+// be forged even by a quantum computer, and anyone can verify it offline with the published key.
+function sigRow(e) {
+  if (!e || !e.signatures || !e.signatures.length) return "";
+  const v = e.sigVerify || {};
+  const chips = e.signatures.map((s) => {
+    const r = (v.results || []).find((x) => x.alg === s.alg);
+    const ok = r ? r.verified : null;
+    const mark = ok === true ? "✓" : ok === false ? "✗" : "·";
+    const pqc = s.alg === "ml-dsa-65";
+    return `<span class="sigchip ${pqc ? "pqc" : ""} ${ok === true ? "ok" : ok === false ? "bad" : "unk"}">${pqc ? "🛡 Post-quantum · ML-DSA-65" : "Ed25519"} ${mark}</span>`;
+  }).join("");
+  const line = v.allVerified ? "Signatures valid — authenticity is cryptographically proven, not just asserted."
+    : v.anyVerified ? "Partially verified (the signing key may have rotated since)."
+    : "Not verified against the currently published key (ephemeral/rotated demo key).";
+  // Downgrade honesty (adversarial-review fold): PQC advertised but this evidence has no PQC signature.
+  const pqcWarn = v.pqcMissing
+    ? `<div class="sigwarn">⚠ No post-quantum signature on this evidence — only the classical (Ed25519) signature is present. Authenticity is not quantum-resistant here.</div>` : "";
+  return `<div class="sigbox">
+    <div class="siglabel">Evidence signature <span class="sighint">— hybrid classical + post-quantum, verifiable offline</span></div>
+    <div class="sigchips">${chips}</div>
+    ${pqcWarn}
+    <div class="signote">${esc(line)} <a href="/api/evidence-keys" target="_blank" rel="noopener">published key ↗</a></div>
+  </div>`;
+}
 function badge(st) { const [c, t] = STATUS[st] || ["b-rejected", String(st).toUpperCase()]; return `<span class="badge ${c}">${t}</span>`; }
 
 // --- plain-language translation: never show internal tokens/codes on the glass (USER-GRADE Pillar 4) ---
@@ -245,6 +272,7 @@ function evidenceCard(i) {
     <ul class="chain">${chain}</ul>
     <div class="kv" style="margin-top:12px"><span class="l">Tamper-check (SHA-256)</span><span class="v mono">${esc(e.hash.slice(0, 32))}…</span></div>
     <div class="kv"><span class="l">Re-check</span><span class="v">${e.verified ? "Valid ✓" : "Invalid ✗"}</span></div>
+    ${sigRow(e)}
     <div style="margin-top:14px">${anchored
       ? `<span class="anchored">● Sealed in the append-only ledger</span>`
       : `<span class="badge b-denied">Not sealed to the ledger — ${esc(e.anchorNote || "")}</span>`}</div>
@@ -529,6 +557,7 @@ function investigationBody(inv, { flash = false } = {}) {
       <div class="sov-ic">⚖️</div>
       <div><b>This is a recommendation — nothing has run.</b> ${esc(dispo.hint)} The AI is read-only; it cannot contain, isolate, or act. You stay the decision-maker.</div>
     </div>
+    ${sigRow(inv.evidence)}
     <div class="invfoot">${seal}</div>
   </div>`;
 }

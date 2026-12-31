@@ -29,6 +29,9 @@ export class EvidencePackage {
     this.hash = sha256(content);
     this.anchored = false;
     this.anchorNote = "";
+    // E3 — algorithm-tagged hybrid signatures over `hash` (set by the signer after construction). Kept
+    // OUTSIDE `content` so signing never changes the digest; null = unsigned (older evidence stays valid).
+    this.signatures = null;
   }
 
   // verify recomputes the integrity digest over the content. It is an UNKEYED checksum, not a

@@ -9,12 +9,13 @@ import { randomUUID } from "node:crypto";
 import { EvidencePackage } from "./evidence.js";
 
 export class PlaybookEngine {
-  constructor({ gov, sensor, product = "veriark-soc", ledgerEnabled = true }) {
+  constructor({ gov, sensor, product = "veriark-soc", ledgerEnabled = true, signer = null }) {
     if (!gov) throw new Error("PlaybookEngine: a governor (governance client) is required");
     this.gov = gov;
     this.sensor = sensor;
     this.product = product;
     this.ledgerEnabled = ledgerEnabled;
+    this.signer = signer; // E3: hybrid-signs each playbook step's evidence hash.
   }
 
   async #record(execId, eventType, payload) {
@@ -77,6 +78,7 @@ export class PlaybookEngine {
     }
 
     const evidence = this.#buildStepEvidence({ step, incident, decision, approval, action, execId });
+    if (this.signer) evidence.signatures = this.signer.sign(evidence.hash); // E3: hybrid-sign the step evidence
     if (!this.ledgerEnabled) {
       evidence.anchored = false;
       evidence.anchorNote = "no live ledger connected — integrity is local-only";
