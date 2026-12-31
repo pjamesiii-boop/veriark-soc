@@ -11,6 +11,9 @@ let rosterById = {};     // id -> display name
 let metricsOpen = false; // the SLA/metrics dashboard is showing (vs incident detail)
 let onboardState = null; // the client-onboarding wizard's step state (lead only), null when not onboarding
 let auditOpen = false;   // the operator audit log is showing (lead only)
+let eventsOpen = false;  // the event-search surface is showing
+let eventsCtx = null;    // pivot context { incidentRef, rule, entity } when viewing a detection's triggering events
+let eventsState = { filters: {}, nextCursor: null, rows: [] }; // event-search paging state
 
 async function api(method, path, body) {
   const r = await fetch(path, { method, credentials: "same-origin", headers: { "content-type": "application/json" }, body: body ? JSON.stringify(body) : undefined });
@@ -41,18 +44,20 @@ async function boot() {
   if (!cfg.live) live.style.filter = "grayscale(.5)";
 
   await loadInstitutions("__all__");
-  $("#inst").onchange = () => { currentSlug = $("#inst").value; selected = null; metricsOpen = false; onboardState = null; auditOpen = false; refresh(); };
+  $("#inst").onchange = () => { currentSlug = $("#inst").value; selected = null; metricsOpen = false; onboardState = null; auditOpen = false; eventsOpen = false; eventsCtx = null; refresh(); };
 
   const ro = (await api("GET", "/api/analysts")).body;
   roster = ro.analysts || [];
   rosterById = Object.fromEntries(roster.map((a) => [a.id, a.displayName || a.display_name || a.username]));
 
+  const clearModes = () => { metricsOpen = false; onboardState = null; auditOpen = false; eventsOpen = false; eventsCtx = null; };
   $("#simulate").onclick = simulate;
   $("#simAttack").onclick = simulateAttack;
-  $("#metricsBtn").onclick = () => { metricsOpen = true; selected = null; onboardState = null; auditOpen = false; renderQueue(); renderMetrics(); };
+  $("#metricsBtn").onclick = () => { clearModes(); metricsOpen = true; selected = null; renderQueue(); renderMetrics(); };
+  $("#eventsBtn").onclick = () => { clearModes(); eventsOpen = true; selected = null; renderQueue(); renderEvents(); };
   if (me.role === "lead") {
-    const ob = $("#onboardBtn"); ob.hidden = false; ob.onclick = () => renderOnboard(true);
-    const ab = $("#auditBtn"); ab.hidden = false; ab.onclick = () => { auditOpen = true; metricsOpen = false; onboardState = null; selected = null; renderQueue(); renderAudit(); };
+    const ob = $("#onboardBtn"); ob.hidden = false; ob.onclick = () => { clearModes(); renderOnboard(true); };
+    const ab = $("#auditBtn"); ab.hidden = false; ab.onclick = () => { clearModes(); auditOpen = true; selected = null; renderQueue(); renderAudit(); };
   }
   await refresh();
 }
@@ -102,6 +107,7 @@ async function refresh() {
   $("#queueHead").textContent = `Triage queue — ${scope}${held ? ` · ${held} awaiting approval` : ""}${trunc}`;
   renderQueue();
   if (onboardState) renderOnboard(false);
+  else if (eventsOpen) renderEvents();
   else if (auditOpen) renderAudit();
   else if (metricsOpen) renderMetrics();
   else if (selected) { const s = incidents.find((i) => i.id === selected); if (s) renderDetail(s); else showEmpty(); }
@@ -197,7 +203,7 @@ function renderQueue() {
       <div class="r">${badge(i.status)}${slaChip(i.sla)}${detectChip(i)}${intelChip(i.enrichment)}</div>
     </div>`).join("");
   for (const el of list.querySelectorAll(".inc")) {
-    const open = () => { metricsOpen = false; onboardState = null; auditOpen = false; selected = el.dataset.id; renderQueue(); renderDetail(incidents.find((i) => i.id === selected)); };
+    const open = () => { metricsOpen = false; onboardState = null; auditOpen = false; eventsOpen = false; eventsCtx = null; selected = el.dataset.id; renderQueue(); renderDetail(incidents.find((i) => i.id === selected)); };
     el.onclick = open;
     el.onkeydown = (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); open(); } };
   }
@@ -316,6 +322,7 @@ function renderDetail(i) {
       <div class="kv"><span class="l">Sources</span><span class="v">${(i.incident.sources || []).map(esc).join(" · ")}</span></div>
       <div class="kv"><span class="l">Intake source</span><span class="v">${esc(sourceLabel(i.incident.source))}${i.incident.externalId ? ` · <span class="mono">${esc(i.incident.externalId)}</span>` : ""}</span></div>
       <div class="alertline" id="alertLine"></div>
+      ${i.incident.source === "veriark-detection" ? `<div style="margin-top:10px"><button class="btn sm" id="pivotEvents">🔎 View triggering events →</button></div>` : ""}
     </div>
     ${intelCard(i)}
     ${govCard(i)}
@@ -360,6 +367,8 @@ function renderDetail(i) {
     if (r.body.note) { ta.value = ""; await loadNotes(i); } else if (r.body.error) showError(r.body.error);
     btn.disabled = false;
   };
+  const pe = $("#pivotEvents");
+  if (pe) pe.onclick = () => openTriggeringEvents(i);
   loadNotes(i);
   loadAlerts(i);
   loadPlaybooks(i);
@@ -870,6 +879,88 @@ function renderAuditView(rows, v) {
     const res = await api("GET", "/api/audit/verify");
     renderAuditView(rows, res.body && res.body.result);
   };
+}
+
+// ---- A6: event search + detection→events pivot ----
+const EVENT_KEYS = ["source_ip", "dest_ip", "dest_port", "actor", "country", "source_host", "host", "bytes"];
+function eventDataSummary(data) {
+  if (!data || typeof data !== "object") return "";
+  const parts = [];
+  for (const k of EVENT_KEYS) if (data[k] != null) parts.push(`${k}=${data[k]}`);
+  for (const k of Object.keys(data)) if (!EVENT_KEYS.includes(k) && data[k] != null && parts.length < 8) parts.push(`${k}=${data[k]}`);
+  return parts.join("  ·  ");
+}
+const fmtEvT = (t) => new Date(t).toLocaleString(undefined, { month: "short", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit" });
+function eventRows(rows) {
+  if (!rows.length) return `<tr><td colspan="4" style="color:var(--faint);padding:20px">No events match.</td></tr>`;
+  return rows.map((e) => `<tr>
+    <td class="t-time">${esc(fmtEvT(e.created_at))}</td>
+    <td>${e.institution_name ? esc(e.institution_name) : `<span style="color:var(--faint)">(removed)</span>`}</td>
+    <td><span class="evtype">${esc(e.event_type)}</span></td>
+    <td class="evdata">${esc(eventDataSummary(e.data))}</td>
+  </tr>`).join("");
+}
+
+async function renderEvents() {
+  if (eventsCtx) return renderPivotEvents();
+  const el = $("#detail");
+  const instOpts = `<option value="__all__">All clients</option>` + institutions.map((i) => `<option value="${esc(i.slug)}">${esc(i.name)}</option>`).join("");
+  el.innerHTML = `<div class="evwrap">
+    <div class="evhead"><h3>Event search</h3><span class="es" style="font-size:12px">Query the raw telemetry the SOC ingests and correlates — the signal beneath the incidents.</span></div>
+    <div class="evfilters">
+      <select id="evInst" aria-label="Client">${instOpts}</select>
+      <input id="evType" placeholder="event type (e.g. auth_failure)" aria-label="event type">
+      <input id="evField" placeholder="field (e.g. source_ip)" aria-label="field" style="width:150px">
+      <input id="evValue" placeholder="value" aria-label="value" style="width:150px">
+      <input id="evQ" placeholder="free text…" aria-label="free text" style="width:150px">
+      <button class="btn primary" id="evSearch">Search</button>
+    </div>
+    <table class="audtable evtable"><thead><tr><th>Ingested</th><th>Client</th><th>Type</th><th>Fields</th></tr></thead><tbody id="evBody"><tr><td colspan="4" style="color:var(--faint);padding:20px">Loading latest events…</td></tr></tbody></table>
+    <div class="evmore" id="evMore"></div>
+  </div>`;
+  if (currentSlug && currentSlug !== "__all__") $("#evInst").value = currentSlug;
+  const run = async (append) => {
+    const qs = new URLSearchParams();
+    const inst = $("#evInst").value, type = $("#evType").value.trim(), field = $("#evField").value.trim(), value = $("#evValue").value.trim(), q = $("#evQ").value.trim();
+    if (inst && inst !== "__all__") qs.set("institution", inst);
+    if (type) qs.set("eventType", type);
+    if (field) qs.set("field", field);
+    if (value) qs.set("value", value);
+    if (q) qs.set("q", q);
+    if (append && eventsState.nextCursor) qs.set("before", eventsState.nextCursor);
+    const r = (await api("GET", `/api/events?${qs.toString()}`)).body || {};
+    eventsState.rows = append ? eventsState.rows.concat(r.events || []) : (r.events || []);
+    eventsState.nextCursor = r.nextCursor || null;
+    const body = $("#evBody"); if (body) body.innerHTML = eventRows(eventsState.rows);
+    const more = $("#evMore");
+    if (more) {
+      more.innerHTML = eventsState.nextCursor ? `<button class="btn" id="evMoreBtn">Load more</button>`
+        : (eventsState.rows.length ? `<span class="es" style="font-size:11.5px;color:var(--faint)">End of results · ${eventsState.rows.length} shown</span>` : "");
+      const mb = $("#evMoreBtn"); if (mb) mb.onclick = () => run(true);
+    }
+  };
+  $("#evSearch").onclick = () => run(false);
+  await run(false);
+}
+
+function renderPivotEvents() {
+  const el = $("#detail");
+  const { incidentRef, rule, entity, events } = eventsCtx;
+  el.innerHTML = `<div class="evwrap">
+    <div class="evhead"><h3>Triggering events</h3><button class="btn sm" id="evBack">← Event search</button></div>
+    <div class="pivotnote">The <b>${esc(events.length)}</b> raw event${events.length === 1 ? "" : "s"} the SOC correlated to raise <b>${esc(incidentRef)}</b> — rule <b>${esc(rule.name)}</b> on <code>${esc(entity)}</code> within ${esc(rule.windowMin)} min. This is the signal behind the finding.</div>
+    <table class="audtable evtable"><thead><tr><th>Ingested</th><th>Client</th><th>Type</th><th>Fields</th></tr></thead><tbody>${eventRows(events)}</tbody></table>
+  </div>`;
+  const back = $("#evBack");
+  if (back) back.onclick = () => { eventsCtx = null; renderEvents(); };
+}
+
+async function openTriggeringEvents(i) {
+  const r = (await api("GET", `/api/institutions/${i.institution.slug}/incidents/${i.id}/triggering-events`)).body || {};
+  if (r.error) { showError(r.error); return; }
+  metricsOpen = false; onboardState = null; auditOpen = false; selected = null;
+  eventsOpen = true; eventsCtx = { incidentRef: i.ref, rule: r.rule, entity: r.entity, events: r.events || [] };
+  renderQueue(); renderEvents();
 }
 
 boot();

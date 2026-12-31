@@ -235,6 +235,19 @@
   .detname .sev-low{color:var(--muted)}
   .detdesc{font-size:12px;color:var(--muted);margin-top:5px;line-height:1.45}
   .detmeta{font-size:11px;color:var(--faint);margin-top:6px;font-variant-numeric:tabular-nums}
+  /* A6 event search */
+  .evwrap{max-width:1100px}
+  .evhead{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:12px}
+  .evhead h3{margin:0;font-size:20px;color:var(--ink)}
+  .evfilters{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:14px}
+  .evfilters select,.evfilters input{background:#0f1a2e;border:1px solid var(--line2);color:var(--ink);border-radius:8px;padding:8px 10px;font-size:13px}
+  .evfilters input{width:180px}
+  .evfilters select:focus-visible,.evfilters input:focus-visible{outline:2px solid var(--blue);outline-offset:1px}
+  .evtable .evtype{font-family:ui-monospace,Menlo,monospace;font-size:12px;color:#aeb9ff;background:rgba(109,134,255,.12);border:1px solid rgba(109,134,255,.3);border-radius:5px;padding:1px 7px;white-space:nowrap}
+  .evtable .evdata{font-family:ui-monospace,Menlo,monospace;font-size:12px;color:var(--muted);word-break:break-word}
+  .evmore{margin-top:12px;display:flex;justify-content:center}
+  .pivotnote{font-size:13px;color:var(--muted);line-height:1.5;padding:10px 14px;border:1px solid rgba(109,134,255,.3);background:rgba(109,134,255,.07);border-radius:10px;margin-bottom:14px}
+  .pivotnote code{font-family:ui-monospace,Menlo,monospace;font-size:12px;background:#0b1526;border:1px solid var(--line2);border-radius:5px;padding:1px 6px}
   .alertline{display:flex;flex-wrap:wrap;gap:6px 14px;margin-top:8px;font-size:12.5px;color:var(--muted)}
   .alertline .ok{color:var(--greenink)} .alertline .bad{color:#ffb3bd} .alertline .skip{color:var(--faint)}
   .slai input:focus-visible{outline:2px solid var(--blue);outline-offset:1px}
@@ -286,6 +299,7 @@
     </div>
     <button class="btn" id="onboardBtn" hidden>＋ Onboard client</button>
     <button class="btn" id="auditBtn" hidden>🛡 Audit</button>
+    <button class="btn" id="eventsBtn">🔎 Events</button>
     <button class="btn" id="metricsBtn">📊 Metrics</button>
     <button class="btn" id="simAttack">⚡ Simulate attack</button>
     <button class="btn primary" id="simulate">⚡ Simulate incoming alert</button>

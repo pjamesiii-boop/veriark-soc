@@ -23,7 +23,7 @@ import { IncidentStore } from "./store.js";
 import { slaState, SLA_MINUTES, validSlaWindows } from "./sla.js";
 import { normalize as normalizeAlert } from "./normalize.js";
 import { extractIocs } from "./ioc.js";
-import { rulesForEventType, detectKey, detectionCatalogue } from "./rules.js";
+import { rulesForEventType, detectKey, detectionCatalogue, getRule, parseDetectKey } from "./rules.js";
 import { MockIntelProvider, ProcuredIntelProvider, enrichIndicators } from "./intel.js";
 import { Notifier, alertPayload, webhookBlockedReason } from "./notify.js";
 import { buildReport, renderReportHTML } from "./report.js";
@@ -907,6 +907,48 @@ const server = http.createServer(async (req, res) => {
     // The correlation rules the SOC is actively watching for (what Veriark detects on its own).
     if (req.method === "GET" && p === "/api/detection-rules") {
       return sendJSON(res, 200, { rules: detectionCatalogue() });
+    }
+
+    // ---- A6: searchable event store ----
+    // Query the raw telemetry. Operator-scope; ?institution=<slug> narrows to one client.
+    if (req.method === "GET" && p === "/api/events") {
+      const slug = url.searchParams.get("institution");
+      let institutionId = null;
+      if (slug && slug !== "__all__") {
+        const inst = await store.getInstitutionBySlug(slug);
+        if (!inst) return sendJSON(res, 404, { error: `unknown institution "${slug}"` });
+        institutionId = inst.id;
+      }
+      const result = await store.searchEvents({
+        institutionId,
+        eventType: url.searchParams.get("eventType") || null,
+        field: url.searchParams.get("field") || null,
+        value: url.searchParams.get("value"),
+        q: url.searchParams.get("q") || null,
+        limit: url.searchParams.get("limit"),
+        beforeId: url.searchParams.get("before") || null,
+      });
+      return sendJSON(res, 200, result);
+    }
+
+    // Pivot: the raw events that triggered a detection incident — reconstructed from its detect key + rule.
+    m = p.match(/^\/api\/institutions\/([^/]+)\/incidents\/([^/]+)\/triggering-events$/);
+    if (req.method === "GET" && m) {
+      const inst = await store.getInstitutionBySlug(m[1]);
+      if (!inst) return sendJSON(res, 404, { error: `unknown institution "${m[1]}"` });
+      const incRow = await store.get(inst.id, m[2]);
+      if (!incRow) return sendJSON(res, 404, { error: "incident not found" });
+      if (incRow.source !== "veriark-detection") return sendJSON(res, 400, { error: "this incident is not a Veriark detection — it has no correlated events" });
+      const parsed = parseDetectKey(incRow.external_id);
+      const rule = parsed && getRule(parsed.ruleKey);
+      if (!rule) return sendJSON(res, 422, { error: "could not reconstruct the detection query for this incident" });
+      const until = new Date(incRow.detected_at).getTime();
+      const since = until - rule.windowMin * 60_000;
+      const result = await store.searchEvents({
+        institutionId: inst.id, eventType: rule.eventType, field: rule.groupField, value: parsed.entity,
+        since: new Date(since).toISOString(), until: new Date(until + 60_000).toISOString(), limit: 200,
+      });
+      return sendJSON(res, 200, { events: result.events, rule: { key: rule.key, name: rule.name, windowMin: rule.windowMin }, entity: parsed.entity });
     }
     // Demo: generate a burst of raw auth-failure events from one source so the brute-force rule fires and
     // the SOC raises its OWN incident (operator-triggered, mirrors "simulate alert").

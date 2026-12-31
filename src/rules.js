@@ -78,6 +78,22 @@ export function detectKey(ruleKey, entity, nowMs, windowMin) {
   return `${ruleKey}:${entity}:${bucket}`;
 }
 
+export const getRule = (key) => RULES[key] || null;
+
+// Parse a detect key (`ruleKey:entity:bucket`) back into its parts. entity may itself contain ':' in
+// principle (it won't for IP/host/actor), so take ruleKey from the front, bucket from the end, entity
+// the middle. Returns null if it doesn't look like a detect key.
+export function parseDetectKey(externalId) {
+  const s = String(externalId || "");
+  const parts = s.split(":");
+  if (parts.length < 3) return null;
+  const ruleKey = parts[0];
+  const bucket = parts[parts.length - 1];
+  const entity = parts.slice(1, -1).join(":");
+  if (!RULES[ruleKey] || !entity) return null;
+  return { ruleKey, entity, bucket: Number(bucket) };
+}
+
 export function detectionCatalogue() {
   return Object.values(RULES).map((r) => ({
     key: r.key, name: r.name, description: r.description, eventType: r.eventType,

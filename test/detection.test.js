@@ -9,7 +9,7 @@ import { randomUUID } from "node:crypto";
 import { Db } from "../src/db.js";
 import { IncidentStore } from "../src/store.js";
 import { normalize } from "../src/normalize.js";
-import { RULES, rulesForEventType, detectKey, detectionCatalogue } from "../src/rules.js";
+import { RULES, rulesForEventType, detectKey, detectionCatalogue, getRule, parseDetectKey } from "../src/rules.js";
 
 const CONN = process.env.VERIARK_SOC_TEST_DB10 || "postgres:///veriark_soc_test10";
 let db, store;
@@ -92,6 +92,43 @@ test("a fired rule normalizes to a veriark-detection incident and dedupes within
   assert.equal(a.row.source, "veriark-detection");
   const b = await store.createIngested(inst.id, canon, randomUUID(), "soc.contain");
   assert.equal(b.created, false, "same detect key within the window → deduped (one incident)");
+});
+
+test("searchEvents: type/field/time/free-text filters + keyset pagination + tenant scope", async () => {
+  const a = await store.createInstitution({ name: "A", slug: "a" });
+  const b = await store.createInstitution({ name: "B", slug: "b" });
+  await store.insertEvents(a.id, [
+    { eventType: "auth_failure", data: { source_ip: "1.1.1.1", actor: "u1" } },
+    { eventType: "auth_failure", data: { source_ip: "1.1.1.1", actor: "u2" } },
+    { eventType: "connection", data: { source_ip: "1.1.1.1", dest_port: 443 } },
+  ]);
+  await store.insertEvents(b.id, [{ eventType: "auth_failure", data: { source_ip: "9.9.9.9" } }]);
+
+  assert.equal((await store.searchEvents({ institutionId: a.id })).events.length, 3, "A sees only its events");
+  assert.equal((await store.searchEvents({})).events.length, 4, "operator (no institution) sees all tenants");
+  assert.equal((await store.searchEvents({ institutionId: a.id, eventType: "auth_failure" })).events.length, 2, "type filter");
+  assert.equal((await store.searchEvents({ eventType: "connection", field: "dest_port", value: "443" })).events.length, 1, "field=value filter");
+  assert.equal((await store.searchEvents({ q: "9.9.9.9" })).events.length, 1, "free-text filter");
+  assert.ok((await store.searchEvents({})).events[0].institution_name, "rows carry the client name (join)");
+
+  const page1 = await store.searchEvents({ institutionId: a.id, limit: 2 });
+  assert.equal(page1.events.length, 2); assert.ok(page1.nextCursor, "cursor when more");
+  const page2 = await store.searchEvents({ institutionId: a.id, limit: 2, beforeId: page1.nextCursor });
+  assert.equal(page2.events.length, 1); assert.equal(page2.nextCursor, null, "no more");
+  const ids1 = page1.events.map((e) => e.id), ids2 = page2.events.map((e) => e.id);
+  assert.ok(!ids1.some((id) => ids2.includes(id)), "pages don't overlap");
+});
+
+test("parseDetectKey + getRule reconstruct the detection→events pivot", () => {
+  const key = detectKey("brute_force_auth", "1.2.3.4", 1_700_000_000_000, 10);
+  const parsed = parseDetectKey(key);
+  assert.equal(parsed.ruleKey, "brute_force_auth");
+  assert.equal(parsed.entity, "1.2.3.4");
+  const rule = getRule(parsed.ruleKey);
+  assert.equal(rule.eventType, "auth_failure");
+  assert.equal(rule.groupField, "source_ip");
+  assert.equal(parseDetectKey("garbage"), null, "non-key → null");
+  assert.equal(parseDetectKey("nosuchrule:x:1"), null, "unknown rule → null");
 });
 
 test("catalogue + rulesForEventType wiring", () => {

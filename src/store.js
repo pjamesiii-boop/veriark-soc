@@ -651,6 +651,31 @@ export class IncidentStore {
     return Number(r.rows[0].v);
   }
 
+  // Search raw events (A6). All filters optional; operator-scope (institutionId null = across clients).
+  // Keyset pagination by id DESC (beforeId = last id seen). field+value does an exact data->>field match;
+  // q is a free-text ILIKE over the event's data. Returns { events, nextCursor }.
+  async searchEvents({ institutionId = null, eventType = null, field = null, value = null, q = null, since = null, until = null, limit = 50, beforeId = null } = {}) {
+    const params = [];
+    const p = (v) => { params.push(v); return `$${params.length}`; };
+    const conds = [];
+    if (institutionId) conds.push(`e.institution_id = ${p(institutionId)}`);
+    if (eventType) conds.push(`e.event_type = ${p(eventType)}`);
+    if (field && value != null && value !== "") conds.push(`e.data->>${p(String(field))} = ${p(String(value))}`);
+    if (q) conds.push(`e.data::text ILIKE ${p("%" + String(q) + "%")}`);
+    if (since) conds.push(`e.created_at >= ${p(since)}`);
+    if (until) conds.push(`e.created_at <= ${p(until)}`);
+    if (beforeId) conds.push(`e.id < ${p(beforeId)}`);
+    const n = Math.min(Math.max(Number(limit) || 50, 1), 200);
+    const sql = `SELECT e.id, e.institution_id, inst.name AS institution_name, inst.slug AS institution_slug,
+                        e.event_type, e.data, e.observed_at, e.created_at
+                   FROM events e LEFT JOIN institutions inst ON inst.id = e.institution_id
+                   ${conds.length ? "WHERE " + conds.join(" AND ") : ""}
+                   ORDER BY e.id DESC LIMIT ${n + 1}`;
+    const rows = (await this.db.query(sql, params)).rows;
+    const more = rows.length > n;
+    return { events: more ? rows.slice(0, n) : rows, nextCursor: more ? rows[n - 1].id : null };
+  }
+
   // Retention sweep for events (higher volume than incidents). Cross-tenant maintenance. Returns count.
   async purgeExpiredEvents(days) {
     const del = await this.db.query(
