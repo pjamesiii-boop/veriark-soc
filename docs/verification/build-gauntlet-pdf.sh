@@ -11,7 +11,8 @@ HTML="$DIR/.gauntlet-render.html"
 OUT="$DIR/Veriark-SOC-Verification-Gauntlet.pdf"
 CHROME="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
 
-BODY="$(pandoc "$SRC" -f gfm -t html --no-highlight)"
+trap 'rm -f "$HTML"' EXIT   # clean the temp HTML even if Chrome/pandoc fails under set -e
+BODY="$(pandoc "$SRC" -f gfm -t html --syntax-highlighting=none)"
 cat > "$HTML" <<HTMLDOC
 <!doctype html><html><head><meta charset="utf-8"><style>$(cat "$CSS")</style></head>
 <body><div class="page">
@@ -26,5 +27,8 @@ HTMLDOC
 
 "$CHROME" --headless=new --no-pdf-header-footer --virtual-time-budget=12000 \
   --print-to-pdf="$OUT" "file://$HTML" >/dev/null 2>&1
-rm -f "$HTML"
+# Fail loud if Chrome produced nothing usable (suppressed stderr must not hide a dud render).
+if [ ! -s "$OUT" ] || [ "$(wc -c < "$OUT")" -lt 100000 ]; then
+  echo "ERROR: render produced no usable PDF ($OUT)" >&2; exit 1
+fi
 echo "Rendered: $OUT ($(du -h "$OUT" | cut -f1))"
