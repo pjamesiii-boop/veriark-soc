@@ -223,6 +223,18 @@
   .pbev .s-ok{color:var(--greenink)} .pbev .s-bad{color:#ffb3bd}
   .pbpick{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-top:6px}
   .pbpick select{background:#0f1a2e;border:1px solid var(--line2);color:var(--ink);border-radius:8px;padding:9px 11px;font-size:13px;max-width:360px}
+  /* A4 detection */
+  .dchip{display:inline-block;padding:2px 8px;border-radius:999px;font-size:11px;font-weight:600;background:rgba(109,134,255,.14);color:#aeb9ff;border:1px solid rgba(109,134,255,.4);white-space:nowrap}
+  .detcov{margin-top:18px;padding:16px 18px;background:var(--panel);border:1px solid var(--line);border-radius:var(--r-lg)}
+  .detgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:12px;margin-top:12px}
+  .detrule{border:1px solid var(--line);border-radius:10px;padding:12px 14px}
+  .detname{font-size:13px;color:var(--ink);font-weight:600;display:flex;align-items:center;gap:8px;justify-content:space-between}
+  .detname span{font-size:10.5px;font-weight:700;text-transform:uppercase;letter-spacing:.03em;padding:1px 7px;border-radius:999px;border:1px solid var(--line2)}
+  .detname .sev-critical,.detname .sev-high{color:#ffb3bd;border-color:rgba(255,93,108,.4);background:rgba(255,93,108,.1)}
+  .detname .sev-medium{color:var(--amber);border-color:rgba(255,122,24,.35);background:rgba(255,122,24,.1)}
+  .detname .sev-low{color:var(--muted)}
+  .detdesc{font-size:12px;color:var(--muted);margin-top:5px;line-height:1.45}
+  .detmeta{font-size:11px;color:var(--faint);margin-top:6px;font-variant-numeric:tabular-nums}
   .alertline{display:flex;flex-wrap:wrap;gap:6px 14px;margin-top:8px;font-size:12.5px;color:var(--muted)}
   .alertline .ok{color:var(--greenink)} .alertline .bad{color:#ffb3bd} .alertline .skip{color:var(--faint)}
   .slai input:focus-visible{outline:2px solid var(--blue);outline-offset:1px}
@@ -275,6 +287,7 @@
     <button class="btn" id="onboardBtn" hidden>＋ Onboard client</button>
     <button class="btn" id="auditBtn" hidden>🛡 Audit</button>
     <button class="btn" id="metricsBtn">📊 Metrics</button>
+    <button class="btn" id="simAttack">⚡ Simulate attack</button>
     <button class="btn primary" id="simulate">⚡ Simulate incoming alert</button>
   </header>
   <main class="wrap">

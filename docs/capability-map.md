@@ -32,7 +32,7 @@ _Last graded: 2026-12-30, at commit after per-engagement SLA windows (`7278685`)
 | A1 | Vendor-neutral alert normalization | ✅ | `normalize.js` (generic + crowdstrike adapters → one canonical alert) |
 | A2 | Authenticated ingest endpoint (per institution) | ✅ | `POST /api/institutions/:slug/ingest`, dedup + gapless refs |
 | A3 | Containment connectors (real response tools) | 🧪 | `sensor.js` MockSensor works; `ProcuredSensor` inert until wired — **vendor-neutral by design** |
-| A4 | Detection engineering / correlation rules (SIEM-lite) | ⛔ | SOC has no own-detections; relies entirely on upstream alerts |
+| A4 | Detection engineering / correlation rules (SIEM-lite) | ✅ | raw event intake + a vendor-neutral correlation-rule library (brute-force, password-spray, port-scan, C2-beacon, impossible-travel, data-exfil) evaluated on ingest (count/distinct/sum over a window); a match RAISES a governed incident (deduped per entity/window) that flows through enrichment + governance; labeled "Veriark detection rule"; deterministic (not ML), honestly framed; rule-coverage card + demo (migration 014) |
 | A5 | Threat-intel enrichment (IOC/reputation/context at ingest) | ✅ | IOCs (IP/domain/hash) extracted at ingest + reputation-scored; vendor-neutral provider (simulated default, inert procured seam); enrichment feeds the governance `authorize` call + the analyst view (threat-intel card + triage chip), honestly labeled simulated; timeout-bounded (migration 012) |
 | A6 | Searchable event/log store + query | ⛔ | incidents are stored; raw telemetry is not searchable |
 
@@ -95,8 +95,8 @@ _Last graded: 2026-12-30, at commit after per-engagement SLA windows (`7278685`)
 **Tier 2 — SOC depth (makes the service substantive):**
 4. ~~A5 Threat-intel enrichment~~ ✅ shipped 2026-12-30
 5. ~~B6 SOAR / governed playbooks~~ ✅ shipped 2026-12-30
-6. **A4 Detection/correlation rules (SIEM-lite)** ← next
-7. A6 Searchable event/log store
+6. ~~A4 Detection/correlation rules (SIEM-lite)~~ ✅ shipped 2026-12-30
+7. **A6 Searchable event/log store** ← next — **Tier 2 nearly complete**
 
 **Tier 3 — Reporting & governance surface:**
 8. D5 Scheduled exec/posture reporting
@@ -119,4 +119,9 @@ dedup short-circuit so a duplicate-alert burst re-looks-up (a real paid feed wou
 **B6 playbook follow-ups** — custom per-client playbook authoring (library is code-defined today); an
 optional halt-on-failure / dependent-step mode (steps currently continue past a denied/failed step,
 honestly surfaced); lead-gating `abort` (any analyst may abort today — it only skips remaining steps, no
-execution).
+execution); **A4 detection scale** — `insertEvents` loops single-row inserts and `runDetection` runs
+≈entities×rules serial un-indexed `data->>field` window scans; fine at current volume, but before heavy
+event ingest: batch to a multi-row INSERT, add `created_at` to the events index, and cap per-request
+entity evaluation (adversarial D6, non-blocking). Detection windows use ingestion time (`created_at`) to
+resist observed_at-backdating evasion; a bulk backfill therefore counts as a current burst (visible to
+an analyst, acceptable).

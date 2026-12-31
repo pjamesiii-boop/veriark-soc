@@ -48,6 +48,22 @@ export const ADAPTERS = {
     };
   },
 
+  // Veriark's OWN correlation-rule finding (A4). The SOC raised this itself from raw events; `id` is the
+  // detect key (ruleKey:entity:bucket) so repeated matches within a window dedupe to one incident.
+  veriark_detection(a) {
+    return {
+      source: "veriark-detection",
+      externalId: str(a.id),
+      summary: str(a.summary ?? "Veriark correlation detection"),
+      target: str(a.target ?? "unknown"),
+      severity: normalizeSeverity(a.severity ?? "medium"),
+      rule: str(a.rule ?? ""),
+      sources: arr(a.sources) ?? [],
+      indicators: arr(a.indicators ?? a.iocs) ?? [],
+      detectedAt: iso(a.detected_at ?? a.timestamp),
+    };
+  },
+
   // CrowdStrike Falcon detection-ish shape (device{}, behaviors[], severity number).
   crowdstrike(a) {
     const dev = a.device ?? {};

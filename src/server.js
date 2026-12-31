@@ -23,6 +23,7 @@ import { IncidentStore } from "./store.js";
 import { slaState, SLA_MINUTES, validSlaWindows } from "./sla.js";
 import { normalize as normalizeAlert } from "./normalize.js";
 import { extractIocs } from "./ioc.js";
+import { rulesForEventType, detectKey, detectionCatalogue } from "./rules.js";
 import { MockIntelProvider, ProcuredIntelProvider, enrichIndicators } from "./intel.js";
 import { Notifier, alertPayload, webhookBlockedReason } from "./notify.js";
 import { buildReport, renderReportHTML } from "./report.js";
@@ -234,6 +235,59 @@ async function createGovernedIncident(inst, canonical) {
   }
 }
 
+// ---- A4: correlation detection ----
+// Normalize a raw event-ingest item into { eventType, data, observedAt }. Accepts a nested {data:{…}} or a
+// flat event object (everything-but-type becomes data).
+function normalizeEventInput(e) {
+  if (!e || typeof e !== "object") return null;
+  const t = String(e.event_type ?? e.type ?? "").trim().slice(0, 64);
+  if (!t) return null;
+  const data = (e.data && typeof e.data === "object" && !Array.isArray(e.data)) ? e.data : e;
+  // observed_at is client-supplied. Reject invalid or FUTURE timestamps (a client must not forward-date
+  // events into/ahead of a detection window); past timestamps are allowed (legitimate backfill, and only
+  // ever self-affecting since events are token-scoped to one tenant). null ⇒ the DB stamps now().
+  let observedAt = e.observed_at ?? e.timestamp ?? null;
+  if (observedAt != null) {
+    const d = new Date(observedAt);
+    observedAt = (isNaN(d.getTime()) || d.getTime() > Date.now() + 60_000) ? null : d.toISOString();
+  }
+  return { eventType: t, data, observedAt };
+}
+
+// Run correlation rules over the just-ingested events. For each new event, for each rule matching its type,
+// evaluate the rule's metric for that event's entity; if the threshold is crossed, RAISE a governed incident
+// (deduped per entity/window via the detect key — so it enters enrichment + governance like any alert).
+// Each (rule,entity) is evaluated at most once per batch. Returns the incidents raised.
+async function runDetection(inst, events) {
+  const raised = [];
+  const seen = new Set();
+  const now = Date.now();
+  for (const ev of events) {
+    for (const rule of rulesForEventType(ev.event_type)) {
+      const entity = ev.data ? ev.data[rule.groupField] : undefined;
+      if (entity == null || entity === "") continue;
+      const seenKey = `${rule.key}:${entity}`;
+      if (seen.has(seenKey)) continue;
+      seen.add(seenKey);
+      let value;
+      try {
+        value = await store.evaluateMetric(inst.id, { eventType: rule.eventType, windowMin: rule.windowMin, groupField: rule.groupField, groupValue: String(entity), metric: rule.metric });
+      } catch (e) { console.warn("[detect] metric failed:", e.message); continue; }
+      if (value < rule.threshold) continue;
+      const f = rule.finding(entity, value, rule.windowMin);
+      const finding = { id: detectKey(rule.key, entity, now, rule.windowMin), summary: f.summary, target: f.target, severity: f.severity, rule: f.rule, sources: f.sources, indicators: f.indicators, detected_at: new Date(now).toISOString() };
+      try {
+        const { row, created } = await createGovernedIncident(inst, normalizeAlert("veriark_detection", finding));
+        if (created && row) {
+          raised.push(row);
+          await store.logAccess({ institutionId: inst.id, actorKind: "system", actor: "detection-engine", incidentId: row.id, action: "detection_raised", detail: `${rule.key}: ${f.summary}` }).catch(() => {});
+        }
+      } catch (e) { console.warn("[detect] raise failed:", e.message); }
+    }
+  }
+  return raised;
+}
+
 // ---- governed playbooks (SOAR) orchestration ----
 // Shape an incident row into the object the engines consume (incl. the threat-intel attrs for governance).
 function incidentForEngine(row) {
@@ -442,6 +496,21 @@ const server = http.createServer(async (req, res) => {
       const source = url.searchParams.get("source") || b.source || "generic";
       const { row, created } = await createGovernedIncident(inst, normalizeAlert(source, b.alert ?? b));
       return sendJSON(res, created ? 201 : 200, { incident: rowToView(row), deduplicated: !created });
+    }
+
+    // A4 — raw EVENT intake (token-authed, same credential as /ingest). Events are correlated by the SOC's
+    // own rules; a threshold crossing RAISES a governed incident. Accepts {events:[…]} or a single event.
+    m = p.match(/^\/api\/institutions\/([^/]+)\/events$/);
+    if (req.method === "POST" && m) {
+      const inst = await store.authenticateIngest(m[1], req.headers["x-veriark-ingest-token"]);
+      if (!inst) return sendJSON(res, 401, { error: "invalid or missing ingest token" });
+      const b = await body(req);
+      const raw = Array.isArray(b.events) ? b.events : (Array.isArray(b) ? b : [b]);
+      const events = raw.slice(0, 500).map(normalizeEventInput).filter(Boolean);
+      if (!events.length) return sendJSON(res, 400, { error: "no valid events (each needs an event_type)" });
+      const inserted = await store.insertEvents(inst.id, events);
+      const raised = await runDetection(inst, inserted);
+      return sendJSON(res, 201, { ingested: inserted.length, detections: raised.map((r) => ({ ref: r.ref, summary: r.summary })) });
     }
 
     // ---- CLIENT PORTAL (a client-institution user; separate identity + cookie from operators).
@@ -834,6 +903,25 @@ const server = http.createServer(async (req, res) => {
       return sendJSON(res, 200, { alerts: await store.alertsForIncident(inst.id, m[2]) });
     }
 
+    // ---- A4: detection coverage ----
+    // The correlation rules the SOC is actively watching for (what Veriark detects on its own).
+    if (req.method === "GET" && p === "/api/detection-rules") {
+      return sendJSON(res, 200, { rules: detectionCatalogue() });
+    }
+    // Demo: generate a burst of raw auth-failure events from one source so the brute-force rule fires and
+    // the SOC raises its OWN incident (operator-triggered, mirrors "simulate alert").
+    m = p.match(/^\/api\/institutions\/([^/]+)\/simulate-attack$/);
+    if (req.method === "POST" && m) {
+      const inst = await store.getInstitutionBySlug(m[1]);
+      if (!inst) return sendJSON(res, 404, { error: `unknown institution "${m[1]}"` });
+      const ip = `203.0.113.${1 + (Date.now() % 250)}`; // TEST-NET; varies per run so each sim is its own entity
+      const events = Array.from({ length: 14 }, (_, k) => ({ eventType: "auth_failure", data: { source_ip: ip, actor: `user${k % 4}` } }));
+      const inserted = await store.insertEvents(inst.id, events);
+      const raised = await runDetection(inst, inserted);
+      await store.logAccess({ institutionId: inst.id, actorKind: "analyst", actor: analyst.username, action: "simulate_attack", detail: `${events.length} auth_failure events from ${ip}` }).catch(() => {});
+      return sendJSON(res, 201, { ingested: inserted.length, detections: raised.map((r) => ({ ref: r.ref, summary: r.summary })) });
+    }
+
     // ---- governed response playbooks (SOAR) ----
     // The library of available playbooks (any analyst may read).
     if (req.method === "GET" && p === "/api/playbooks") {
@@ -965,8 +1053,11 @@ const reaper = setInterval(() => {
 }, 60_000);
 reaper.unref();
 // Retention: purge incidents past each institution's contracted window (logged). On boot + hourly.
-await store.purgeExpiredIncidents().catch(() => {});
-const purger = setInterval(() => { store.purgeExpiredIncidents().catch(() => {}); }, 3600_000);
+// Raw events (higher volume) are purged on their own window (SOC_EVENT_RETENTION_DAYS, default 30).
+const eventRetentionDays = Number(process.env.SOC_EVENT_RETENTION_DAYS || 30);
+const purgeAll = async () => { await store.purgeExpiredIncidents().catch(() => {}); await store.purgeExpiredEvents(eventRetentionDays).catch(() => {}); };
+await purgeAll();
+const purger = setInterval(() => { purgeAll(); }, 3600_000);
 purger.unref();
 // SLA alerting sweep: notify on due-soon / breach. On boot + every SOC_SLA_SWEEP_MS (default 60s).
 const slaSweepMs = Number(process.env.SOC_SLA_SWEEP_MS || 60_000);

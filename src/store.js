@@ -611,6 +611,53 @@ export class IncidentStore {
     return out;
   }
 
+  // ---- detection / correlation (A4) ----
+
+  // Bulk-insert raw events for a tenant. `events` = [{ eventType, data, observedAt? }]. Returns the
+  // inserted rows (event_type + data) so the detector can derive which entities to evaluate.
+  async insertEvents(institutionId, events) {
+    if (!events.length) return [];
+    const rows = [];
+    for (const e of events) {
+      const r = await this.db.query(
+        `INSERT INTO events (institution_id, event_type, data, observed_at)
+         VALUES ($1,$2,$3, COALESCE($4::timestamptz, now())) RETURNING id, event_type, data, observed_at`,
+        [institutionId, e.eventType, JSON.stringify(e.data ?? {}), e.observedAt ?? null]);
+      rows.push(r.rows[0]);
+    }
+    return rows;
+  }
+
+  // Evaluate a rule's metric over the window for one (eventType, groupField=groupValue) entity.
+  // metric.type ∈ 'count' | 'distinct'(field) | 'sum'(field). Returns the numeric metric value.
+  async evaluateMetric(institutionId, { eventType, windowMin, groupField, groupValue, metric }) {
+    // Window on created_at (INGESTION time), NOT the client-supplied observed_at: a compromised log source
+    // must not be able to backdate attack events out of the detection window to evade it. observed_at is
+    // kept only as a forensic/display field. (Trade-off: a bulk backfill/replay counts as a current burst,
+    // which an analyst sees — acceptable for an evasion-resistant detection window.)
+    let base = `FROM events WHERE institution_id = $1 AND event_type = $2 AND data->>$3 = $4
+                AND created_at >= now() - make_interval(mins => $5)`;
+    const params = [institutionId, eventType, groupField, groupValue, windowMin];
+    let sel;
+    if (metric.type === "count") sel = "count(*)::numeric AS v";
+    else if (metric.type === "distinct") { sel = "count(DISTINCT data->>$6)::numeric AS v"; params.push(metric.field); }
+    else if (metric.type === "sum") {
+      // Guard the cast: a single non-numeric value would otherwise crash the whole query and silently
+      // disable the rule. Only sum rows whose field is a valid number; junk values are ignored.
+      sel = "COALESCE(sum((data->>$6)::numeric), 0) AS v"; params.push(metric.field);
+      base += ` AND data->>$6 ~ '^-?[0-9]+(\\.[0-9]+)?$'`;
+    } else throw new Error(`unknown metric type: ${metric.type}`);
+    const r = await this.db.query(`SELECT ${sel} ${base}`, params);
+    return Number(r.rows[0].v);
+  }
+
+  // Retention sweep for events (higher volume than incidents). Cross-tenant maintenance. Returns count.
+  async purgeExpiredEvents(days) {
+    const del = await this.db.query(
+      "DELETE FROM events WHERE observed_at < now() - make_interval(days => $1)", [Math.max(1, Number(days) || 30)]);
+    return del.rowCount;
+  }
+
   // ---- governed response playbooks (SOAR) ----
 
   // Create a run + all its steps (pending), atomically, for an incident this tenant owns. `playbook` is a

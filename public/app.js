@@ -48,6 +48,7 @@ async function boot() {
   rosterById = Object.fromEntries(roster.map((a) => [a.id, a.displayName || a.display_name || a.username]));
 
   $("#simulate").onclick = simulate;
+  $("#simAttack").onclick = simulateAttack;
   $("#metricsBtn").onclick = () => { metricsOpen = true; selected = null; onboardState = null; auditOpen = false; renderQueue(); renderMetrics(); };
   if (me.role === "lead") {
     const ob = $("#onboardBtn"); ob.hidden = false; ob.onclick = () => renderOnboard(true);
@@ -131,7 +132,8 @@ const STATUS = {
   resolved: ["b-resolved", "CONTAINED"], denied: ["b-denied", "BLOCKED"],
   rejected: ["b-rejected", "DECLINED"], failed: ["b-denied", "FAILED"],
 };
-function sourceLabel(s) { return ({ crowdstrike: "CrowdStrike Falcon", generic: "Direct / webhook" })[s] || s || "—"; }
+function sourceLabel(s) { return ({ crowdstrike: "CrowdStrike Falcon", generic: "Direct / webhook", "veriark-detection": "Veriark detection rule" })[s] || s || "—"; }
+function detectChip(i) { return i.incident && i.incident.source === "veriark-detection" ? `<span class="dchip">⬡ detection</span>` : ""; }
 function badge(st) { const [c, t] = STATUS[st] || ["b-rejected", String(st).toUpperCase()]; return `<span class="badge ${c}">${t}</span>`; }
 
 // --- plain-language translation: never show internal tokens/codes on the glass (USER-GRADE Pillar 4) ---
@@ -192,7 +194,7 @@ function renderQueue() {
       <span class="sev ${esc(i.incident.severity)}" aria-hidden="true"></span>
       <div><div class="t">${esc(i.incident.summary)}</div>
         <div class="m"><b class="client">${esc(i.institution ? i.institution.name : "")}</b> · ${esc(i.ref)} · ${esc(i.incident.target)} · ${esc(i.incident.severity)}${i.assignedAnalystId ? ` · <span class="assignee">${esc(rosterById[i.assignedAnalystId] || "assigned")}</span>` : ""}</div></div>
-      <div class="r">${badge(i.status)}${slaChip(i.sla)}${intelChip(i.enrichment)}</div>
+      <div class="r">${badge(i.status)}${slaChip(i.sla)}${detectChip(i)}${intelChip(i.enrichment)}</div>
     </div>`).join("");
   for (const el of list.querySelectorAll(".inc")) {
     const open = () => { metricsOpen = false; onboardState = null; auditOpen = false; selected = el.dataset.id; renderQueue(); renderDetail(incidents.find((i) => i.id === selected)); };
@@ -481,6 +483,17 @@ async function simulate() {
   else if (r.body.error) showError(r.body.error);
 }
 
+// A4 demo: post a burst of raw auth-failure events so the SOC's brute-force rule fires and raises its OWN
+// incident (a detection, not a relayed alert). Shows the SOC generating a finding.
+async function simulateAttack() {
+  const slug = currentSlug === "__all__" ? (institutions[0] && institutions[0].slug) : currentSlug;
+  if (!slug) return;
+  const r = await api("POST", `/api/institutions/${slug}/simulate-attack`);
+  if (r.body && r.body.detections && r.body.detections.length) { metricsOpen = false; onboardState = null; auditOpen = false; selected = null; await refresh(); }
+  else if (r.body && r.body.error) showError(r.body.error);
+  else { await refresh(); showError(`Ingested ${r.body ? r.body.ingested : 0} events — threshold not crossed (no detection raised)`); }
+}
+
 function fmtDur(s) {
   if (s == null || isNaN(s)) return "—";
   s = Math.max(0, Math.round(Number(s)));
@@ -499,6 +512,7 @@ async function renderMetrics() {
   el.innerHTML = `<div class="empty"><div class="eh">Loading metrics…</div></div>`;
   const q = currentSlug === "__all__" ? "" : `?slug=${encodeURIComponent(currentSlug)}`;
   const body = (await api("GET", `/api/metrics${q}`)).body;
+  const detRules = ((await api("GET", "/api/detection-rules")).body || {}).rules || [];
   const c = (body.metrics && body.metrics.counts) || {};
   const mt = (body.metrics && body.metrics.mttr) || {};
   const win = body.slaWindows || {};
@@ -570,6 +584,11 @@ async function renderMetrics() {
           ${c.failed ? `<span class="s-bad"><b>${c.failed}</b> failed</span>` : ``}
         </div>
       </div>
+    </div>
+    <div class="detcov">
+      <div class="mlabel">Detection coverage <span class="mhint">correlation rules the SOC runs on its own events</span></div>
+      <div class="detgrid">${detRules.map((r) => `<div class="detrule"><div class="detname">${esc(r.name)} <span class="sev-${esc(r.severity)}">${esc(r.severity)}</span></div><div class="detdesc">${esc(r.description)}</div><div class="detmeta">${esc(r.eventType)} · threshold ${esc(r.threshold)} / ${esc(r.windowMin)} min</div></div>`).join("")}</div>
+      <div class="audnote" style="margin-top:8px">These are deterministic threshold rules — not ML/AI detection. When a rule fires it raises a governed incident (labeled “Veriark detection rule”) that flows through the same enrichment, approval, and evidence pipeline as any alert.</div>
     </div>
     <div class="mnote"><b>${esc(slaLabel)}:</b> critical ${esc(win.critical ?? 15)}m · high ${esc(win.high ?? 60)}m · medium ${esc(win.medium ?? 240)}m · low ${esc(win.low ?? 1440)}m. ${esc(slaTail)} Time to respond is measured from alert detection, not breach start — we don't report a fabricated "mean time to detect."</div>
     ${editor}
