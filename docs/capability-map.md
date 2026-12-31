@@ -129,3 +129,30 @@ cost (bounded by limit≤200 + keyset paging, no deep-offset) — the A4 index w
 **D5 report sweep** — `runReportSweep` has no cross-instance advisory lock, so two app instances could
 generate a duplicate posture report in the same window (harmless at single-instance scale; add a per-run
 lock or in-window dedup before horizontal scaling — adversarial D6, non-blocking).
+
+### Sunset criteria — C8/C9 lasting commitments (migration 016)
+
+Each new structural choice below ships deliberately simple for current scale (single SOC team, a handful
+of clients, one shift). Each has a **written, testable condition** that triggers a revisit — when it trips,
+the choice is re-opened on the merits, not defended by inertia.
+
+- **`soc_settings` generic key/value table** (on-call pointer today; "extensible" tomorrow). *Sunset when*
+  `SELECT count(DISTINCT key) FROM soc_settings > 5`, OR any single key's value needs its own CHECK /
+  FK / validation / per-key audit. Trigger ⇒ promote that key out of the KV bag into a typed table. (Guard
+  against the KV table quietly becoming a schema-less config dumping ground.)
+- **Single global on-call pointer** (one responder for the whole SOC). *Sunset when* the first signed
+  engagement carries a dedicated/named-coverage SLA clause, OR a scheduling need arises (>1 concurrent
+  shift, or time-of-day/rotation coverage). Trigger ⇒ move to a coverage model (per-client assignment
+  and/or a shift schedule) and route by it instead of a single pointer.
+- **Escalate-once model** (`incidents.escalated_at` single timestamp; one auto-escalation). *Sunset when*
+  telemetry shows an escalated incident still unactioned past 2× SLA (single escalation proved
+  insufficient), OR a client SLA requires tiered escalation (L1→L2→manager with timers). Trigger ⇒ replace
+  the single timestamp with an escalation-policy table + per-level escalation events.
+- **`analyst_scopes` "absence = unscoped = all clients"** (implicit-all default). *Sunset when* a compliance
+  requirement mandates least-privilege-by-default (a new analyst must default to zero client visibility),
+  OR we onboard an analyst who should see nothing until explicitly granted. Trigger ⇒ flip to an explicit
+  allow-list with default-deny (and a migration backfilling existing unscoped analysts to all-current-clients).
+- **Flat 4-rung role enum** (`viewer<junior<senior<lead`, severity-ladder RBAC). *Sunset when* a client or
+  engagement needs a role the monotonic ladder cannot express (e.g. "approve but never QA", or
+  per-capability grants). Trigger ⇒ move to capability-based RBAC (a roles×permissions table) rather than
+  widening the enum further.
