@@ -62,6 +62,7 @@ const sensor = process.env.SOC_SENSOR === "procured" ? new ProcuredSensor() : ne
 // the runtime supports PQC). Keys from env (stable published identity) or ephemeral demo keys at boot.
 const evidenceSigner = new EvidenceSigner();
 let sampleEvidence = null; // memoized public sample (built + signed + anchored once) for /verify
+let sampleAnchorAttemptAt = 0; // throttle anchor retries so a flood while unanchored can't fan out 1:1 to Raptor
 const eng = new SOCEngine({ gov, sensor, ledgerEnabled: live, product: "veriark-soc", operation, signer: evidenceSigner });
 const pbEngine = new PlaybookEngine({ gov, sensor, ledgerEnabled: live, product: "veriark-soc", signer: evidenceSigner });
 // B7 — governed agentic SOC. The reasoner is the live Claude agent when ANTHROPIC_API_KEY is set, else the
@@ -689,7 +690,8 @@ const server = http.createServer(async (req, res) => {
       // after any restart is an idempotent replay — not a 409 idempotency_key_reused_for_different_execution.
       if (!sampleEvidence.anchored) {
         if (!live) { sampleEvidence.anchorNote = "no live ledger connected — integrity is local-only"; }
-        else {
+        else if (Date.now() - sampleAnchorAttemptAt > 5000) { // first attempt fires immediately; retries throttled to ≤1/5s
+          sampleAnchorAttemptAt = Date.now();
           const h = sampleEvidence.hash;
           const execId = `${h.slice(0, 8)}-${h.slice(8, 12)}-4${h.slice(13, 16)}-${"89ab"[parseInt(h[16], 16) % 4]}${h.slice(17, 20)}-${h.slice(20, 32)}`;
           try {
