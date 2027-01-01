@@ -8,7 +8,7 @@
 <link rel="icon" type="image/png" href="/assets/favicon-64.png">
 <style>
   :root{
-    --navy:#0b1f3a;--navy2:#12325c;--ink:#14213a;--body:#26324a;--muted:#5b6678;--faint:#8a95a6;
+    --navy:#0b1f3a;--navy2:#12325c;--ink:#14213a;--body:#26324a;--muted:#4a5568;--faint:#8a95a6;
     --line:#e5e9f0;--bg:#f4f6fa;--surface:#fff;--sunken:#f7f9fc;
     --orange:#e4621f;--orange-d:#c9531a;--green:#0f8a4d;--green-bg:#e8f6ee;--red:#b11722;--red-bg:#fdeceb;
     --radius:14px;--mono:ui-monospace,"SF Mono",Menlo,Consolas,monospace;
@@ -25,8 +25,8 @@
   .btn-ghost{background:transparent;color:#fff;border-color:#ffffff55}.btn-ghost:hover{border-color:#fff}
   .btn-ghost.dark{color:var(--navy2);border-color:var(--line)}.btn-ghost.dark:hover{background:var(--sunken)}
   .btn:focus-visible,input:focus-visible{outline:3px solid var(--orange);outline-offset:2px}
-  .kicker{font-size:12px;font-weight:700;letter-spacing:.14em;text-transform:uppercase;color:var(--orange)}
-  .kicker::before{content:"";display:inline-block;width:18px;height:2px;background:var(--orange);vertical-align:middle;margin-right:8px;transform:translateY(-3px)}
+  .kicker{font-size:12px;font-weight:700;letter-spacing:.14em;text-transform:uppercase;color:var(--orange-d)}
+  .kicker::before{content:"";display:inline-block;width:18px;height:2px;background:var(--orange-d);vertical-align:middle;margin-right:8px;transform:translateY(-3px)}
 
   /* top nav */
   nav.top{position:sticky;top:0;z-index:10;background:rgba(11,31,58,.96);backdrop-filter:saturate(1.2) blur(6px)}
@@ -45,7 +45,7 @@
   header.hero h1{font-size:clamp(34px,6vw,60px);line-height:1.05;letter-spacing:-.02em;margin:16px 0 18px;font-weight:800}
   header.hero p.sub{font-size:clamp(17px,2.4vw,21px);color:#d4e0f1;margin:0 0 30px;max-width:60ch}
   header.hero .cta{display:flex;flex-wrap:wrap;gap:14px;align-items:center}
-  header.hero .reassure{margin-top:20px;font-size:13.5px;color:#9fb4d4}
+  header.hero .reassure{margin-top:20px;font-size:13.5px;color:#c9d6ea}
 
   section{padding:64px 0}
   section h2{font-size:clamp(24px,3.5vw,34px);line-height:1.15;letter-spacing:-.01em;color:var(--ink);margin:10px 0 14px;font-weight:800}
@@ -55,7 +55,7 @@
   .proof{background:var(--navy);color:#fff}
   .proof h2{color:#fff}.proof .lead{color:#c9d6ea}
   .proofcard{background:#0e264a;border:1px solid #1d3a63;border-radius:var(--radius);padding:22px 24px;margin-top:22px;max-width:620px}
-  .proofcard label{display:block;font-size:13px;color:#9fb4d4;font-weight:600;margin-bottom:6px}
+  .proofcard label{display:block;font-size:13px;color:#c9d6ea;font-weight:600;margin-bottom:6px}
   .proofcard input{width:100%;font-family:var(--mono);font-size:14px;color:#eaf1fb;background:#0a1d3a;border:1px solid #244472;border-radius:9px;padding:11px 13px}
   .fp{margin-top:14px;font-family:var(--mono);font-size:13px;display:flex;align-items:center;gap:10px;flex-wrap:wrap}
   .fp .val{color:#8df0bf;word-break:break-all}
@@ -63,7 +63,7 @@
   .fp .tag{font-family:inherit;font-weight:700;font-size:11px;letter-spacing:.06em;text-transform:uppercase;padding:2px 8px;border-radius:999px}
   .fp .tag.ok{background:var(--green-bg);color:var(--green)}
   .fp .tag.bad{background:var(--red-bg);color:var(--red)}
-  .proofcard .hint{font-size:13px;color:#9fb4d4;margin:12px 0 0}
+  .proofcard .hint{font-size:13px;color:#c9d6ea;margin:12px 0 0}
   .proofcard .row{margin-top:14px;display:flex;gap:10px;flex-wrap:wrap}
   .proofcard .mini{background:#16335c;color:#fff;border:1px solid #2b4f82;border-radius:9px;padding:9px 14px;font-weight:600;font-size:14px;cursor:pointer;min-height:42px}
   .proofcard .mini:hover{background:#1d3e6d}
@@ -74,7 +74,8 @@
   .pcard{background:var(--surface);border:1px solid var(--line);border-radius:var(--radius);padding:22px 22px}
   .pcard h3{margin:2px 0 6px;font-size:18px;color:var(--ink)}
   .pcard p{margin:0;font-size:15px;color:var(--muted)}
-  .pcard .ic{font-size:20px}
+  .pcard .ic svg{width:28px;height:28px;fill:none;stroke:var(--navy2);stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round}
+  .pcard .ic svg .a{stroke:var(--orange)}
 
   /* how it works */
   .steps{display:grid;grid-template-columns:repeat(4,1fr);gap:14px;margin-top:26px;counter-reset:s}
@@ -95,11 +96,11 @@
   .final{background:linear-gradient(135deg,var(--navy),var(--navy2));color:#fff;text-align:center}
   .final h2{color:#fff}.final p{color:#cdd9ec;max-width:56ch;margin:0 auto 24px}
 
-  footer{background:#0a1a31;color:#9fb4d4;font-size:14px}
+  footer{background:#0a1a31;color:#c9d6ea;font-size:14px}
   footer .inner{padding:34px 0;display:flex;flex-wrap:wrap;gap:18px;justify-content:space-between;align-items:center}
   footer img{height:22px;opacity:.9}
   footer a{color:#cdd9ec;text-decoration:none;margin-right:16px}footer a:hover{color:#fff}
-  footer .sub{font-size:12.5px;color:#64748b;margin-top:8px}
+  footer .sub{font-size:12.5px;color:#aab8cc;margin-top:8px}
 </style>
 </head>
 <body>
@@ -119,10 +120,10 @@
   <span class="ghost" aria-hidden="true">V</span>
   <span class="kicker">Managed security · Governed AI</span>
   <h1>Managed security you can verify.</h1>
-  <p class="sub">Veriark is your security partner — we learn your networks, systems, and business, then defend their availability, confidentiality, and integrity. With Governed AI, every action is authorized, human-approved, and provable. You don't have to trust us — you can check our work.</p>
+  <p class="sub">Veriark is your security partner — we learn your networks, systems, and business, then defend their availability, confidentiality, and integrity. With Governed AI, every consequential action is authorized, human-approved, and provable. You don't have to trust us — you can check our work.</p>
   <div class="cta">
     <a href="#consult" class="btn btn-primary">Request a consult</a>
-    <a href="/verify" class="btn btn-ghost">See it verify itself →</a>
+    <a href="/verify" class="btn btn-ghost">See the proof — verified in your browser →</a>
   </div>
   <p class="reassure">No self-service sign-up. Access begins with a conversation — we scope your environment first.</p>
 </div></div></header>
@@ -136,8 +137,8 @@
     <div class="proofcard">
       <label for="demo">A line from a security action — edit it</label>
       <input id="demo" spellcheck="false" value="Disabled compromised account, blocked source 203.0.113.77">
-      <div class="fp" id="fp"><span>Fingerprint (SHA-256):</span> <span class="val" id="fpval">…</span> <span class="tag ok" id="fptag">matches</span></div>
-      <p class="hint" id="hint">Change any character above — the fingerprint changes completely and no longer matches the sealed record. That's how tampering becomes obvious.</p>
+      <div class="fp" id="fp" aria-live="polite"><span>Fingerprint (SHA-256):</span> <span class="val" id="fpval">…</span> <span class="tag ok" id="fptag">unchanged</span></div>
+      <p class="hint" id="hint">Change any character above — the whole fingerprint changes. A one-character edit is instantly visible, which is how tampering shows up. <strong>This is an illustration</strong> running in your browser — it isn't checking a real Veriark record. The real, signed evidence is on the Verify page.</p>
       <div class="row">
         <button class="mini" id="reset" type="button">Reset</button>
         <a class="btn btn-ghost" href="/verify" style="color:#fff;border-color:#ffffff55">Verify a real signed incident yourself →</a>
@@ -150,9 +151,9 @@
     <h2>Your systems — available, confidential, intact.</h2>
     <p class="lead">The three things security actually has to protect. We treat them as the job, not a slogan.</p>
     <div class="grid3">
-      <div class="pcard"><div class="ic" aria-hidden="true">🟢</div><h3>Available</h3><p>Your systems stay up and reachable for the people who depend on them — we detect and contain what threatens uptime.</p></div>
-      <div class="pcard"><div class="ic" aria-hidden="true">🔒</div><h3>Confidential</h3><p>Your data stays seen only by those who should see it — we watch identity, access, and exposure across your environment.</p></div>
-      <div class="pcard"><div class="ic" aria-hidden="true">🛡️</div><h3>Intact</h3><p>Your systems and records stay unaltered and trustworthy — and our own work is tamper-evident, so integrity is provable both ways.</p></div>
+      <div class="pcard"><div class="ic" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path class="a" d="M8 13l4-4 4 4"/></svg></div><h3>Available</h3><p>Your systems stay up and reachable for the people who depend on them — we detect and contain what threatens uptime.</p></div>
+      <div class="pcard"><div class="ic" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12z"/><circle class="a" cx="12" cy="12" r="2.6"/></svg></div><h3>Confidential</h3><p>Your data stays seen only by those who should see it — we watch identity, access, and exposure across your environment.</p></div>
+      <div class="pcard"><div class="ic" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path class="a" d="M8 12l3 3 5-6"/></svg></div><h3>Intact</h3><p>Your systems and records stay unaltered and trustworthy — and our own work is tamper-evident, so integrity is provable both ways.</p></div>
     </div>
   </div></section>
 
@@ -163,7 +164,7 @@
     <div class="govrow">
       <div class="chip"><b>Authorized</b><span>Every consequential action is checked against policy first — denied by default unless it's allowed.</span></div>
       <div class="chip"><b>Human-approved</b><span>A Veriark analyst approves anything that touches your systems. The AI recommends; a person decides.</span></div>
-      <div class="chip"><b>Provable</b><span>Each action is sealed as tamper-evident evidence and anchored to an append-only ledger you can verify.</span></div>
+      <div class="chip"><b>Provable</b><span>Consequential actions are sealed as tamper-evident evidence and anchored to an append-only ledger — which you can verify yourself.</span></div>
     </div>
   </div></section>
 
@@ -219,16 +220,19 @@
   const hex = (b) => [...new Uint8Array(b)].map((x) => x.toString(16).padStart(2, "0")).join("");
   const hash = async (s) => hex(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(s)));
   const render = async () => {
-    if (!crypto || !crypto.subtle) { val.textContent = "(needs a secure connection)"; return; }
     const h = await hash(input.value);
     val.textContent = h.slice(0, 32) + "…";
-    const matches = h === sealed;
-    fp.classList.toggle("broken", !matches);
-    tag.className = "tag " + (matches ? "ok" : "bad");
-    tag.textContent = matches ? "matches the sealed record" : "tampered — does not match";
+    const same = h === sealed;
+    fp.classList.toggle("broken", !same);
+    tag.className = "tag " + (same ? "ok" : "bad");
+    tag.textContent = same ? "unchanged" : "changed — one edit, whole new fingerprint";
+  };
+  const noCrypto = () => {
+    val.textContent = "this illustration needs a secure (https) connection";
+    tag.remove(); input.setAttribute("disabled", ""); input.removeEventListener("input", render);
   };
   const init = async () => {
-    if (!crypto || !crypto.subtle) { val.textContent = "(secure connection required)"; tag.remove(); return; }
+    if (!window.crypto || !crypto.subtle) { noCrypto(); return; }
     sealed = await hash(original);
     await render();
   };
