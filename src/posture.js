@@ -12,6 +12,15 @@ export function buildPostureContent(institution, agg, { start, end, generatedAt 
   const concluded = inc.sla_met + inc.sla_breached;
   const compliancePct = concluded ? Math.round((inc.sla_met / concluded) * 100) : null;
   const days = Math.max(1, Math.round((new Date(end) - new Date(start)) / 86_400_000));
+  // Complete outcome breakdown as ABSOLUTES (every nonzero status bucket) — never "X of N", which
+  // misleads whenever declined/blocked/open exist. Declined is framed as a deliberate no-action.
+  const outcome = [
+    inc.contained ? `${inc.contained} contained` : null,
+    inc.failed ? `${inc.failed} could not be contained` : null,
+    inc.open ? `${inc.open} still open` : null,
+    inc.declined ? `${inc.declined} reviewed — no action needed` : null,
+    inc.blocked ? `${inc.blocked} blocked by policy` : null,
+  ].filter(Boolean).join(" · ");
   return {
     kind: "veriark-posture-report", version: 1,
     institution: { name: institution.name, slug: institution.slug },
@@ -20,14 +29,13 @@ export function buildPostureContent(institution, agg, { start, end, generatedAt 
     // Value-forward headline — plain language, derived from the real aggregates, so the client sees the
     // value delivered this period at a glance before the detail tables.
     valueSummary: {
+      // Headline states the complete total only — no partial subset that invites misleading subtraction.
+      // The full outcome breakdown (incl. any failures) is the first point, right beneath it.
       headline: inc.total === 0
         ? `Over the last ${days} day${days === 1 ? "" : "s"}, no incidents required action — Veriark monitored your environment continuously.`
-        : `Over the last ${days} day${days === 1 ? "" : "s"}, Veriark handled ${inc.total} incident${inc.total === 1 ? "" : "s"}`
-          + `${inc.contained ? `, containing ${inc.contained}` : ""}`
-          + `${inc.failed ? ` · ${inc.failed} could not be contained` : ""}`
-          + `${inc.open ? ` · ${inc.open} still open` : ""}.`,
+        : `Over the last ${days} day${days === 1 ? "" : "s"}, Veriark handled ${inc.total} incident${inc.total === 1 ? "" : "s"}.`,
       points: [
-        ...(inc.total ? [`${inc.contained} of ${inc.total} incident${inc.total === 1 ? "" : "s"} contained${inc.failed ? `; ${inc.failed} not contained` : ""}`] : []),
+        ...(outcome ? [outcome] : []),
         ...(inc.detections ? [`${inc.detections} first surfaced by Veriark's own detection (not reported to us by your own tools)`] : []),
         compliancePct === null ? "No incident reached an SLA deadline this period" : `${compliancePct}% on-time containment (${inc.sla_met} of ${concluded} measured; excludes incidents still within their SLA window)`,
         `${agg.consequentialApprovals} consequential action${agg.consequentialApprovals === 1 ? "" : "s"} governed, human-approved, and recorded to the evidence ledger`,

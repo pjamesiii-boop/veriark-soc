@@ -82,6 +82,16 @@ export function alertPayload({ trigger, channel, row, institutionName, link }) {
 // Build the notification body for a freshly-generated periodic posture report. `channel`
 // ('operator'|'client') only changes the link target. Small by design: the value headline + a link to
 // the full, verifiable report — never the report content itself.
+// Honest, client-facing note about the integrity seal — distinguishes "failed" (a live ledger that
+// errored) from "local" (no ledger configured, so it is NOT "pending" — it is simply not enabled).
+function sealNote(report) {
+  if (report.anchored) return "";
+  const s = report.sealState;
+  if (s === "failed") return "\nNote: the external ledger seal did not complete — the report's integrity hash is still recorded locally.";
+  if (s === "local") return "\nNote: this report's integrity hash is recorded locally; external ledger sealing is not enabled in this environment.";
+  return "\nNote: this report's integrity hash is recorded locally.";
+}
+
 export function reportPayload({ channel, report, cadence, institutionName, link }) {
   const c = report.content || {};
   const p = c.period || {};
@@ -92,7 +102,7 @@ export function reportPayload({ channel, report, cadence, institutionName, link 
     event: "posture_report",
     channel,
     title: `[Veriark SOC] Your ${cad} security report is ready — ${institutionName}`,
-    message: `${vs.headline || "Your security posture report is ready."}${(vs.points || []).length ? "\n• " + vs.points.join("\n• ") : ""}${report.anchored ? "" : "\nNote: the external ledger seal for this report is pending."}`,
+    message: `${vs.headline || "Your security posture report is ready."}${(vs.points || []).length ? "\n• " + vs.points.join("\n• ") : ""}${sealNote(report)}`,
     priority: 3,
     tags: ["bar_chart", "posture_report"],
     report: { institution: institutionName, period, days: p.days ?? null, hash: report.hash, anchored: !!report.anchored },

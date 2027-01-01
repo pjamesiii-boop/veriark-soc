@@ -436,7 +436,10 @@ async function generatePostureReport(inst, { since, until, cadence = "on_demand"
   // D5 delivery: on a SCHEDULED (weekly/monthly) report, proactively notify the client (and operator)
   // that their value report is ready — with a link, never the content. On-demand generation does not
   // auto-notify (the operator is already looking at it).
-  if (cadence && cadence !== "on_demand") await fireReportAlerts(inst, { content, hash: ev.hash, anchored }, cadence);
+  // sealState makes the notification honest: 'sealed' (anchored), 'failed' (ledger live but the anchor
+  // errored), or 'local' (no live ledger — sealing is not enabled, so it is NOT "pending").
+  const sealState = anchored ? "sealed" : (live ? "failed" : "local");
+  if (cadence && cadence !== "on_demand") await fireReportAlerts(inst, { content, hash: ev.hash, anchored, sealState }, cadence);
   return row;
 }
 
