@@ -1,0 +1,241 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Veriark — Managed security you can verify</title>
+<meta name="description" content="Veriark is a managed security partner. We defend the availability, confidentiality, and integrity of your systems with Governed AI — and every action is provable, not just promised.">
+<link rel="icon" type="image/png" href="/assets/favicon-64.png">
+<style>
+  :root{
+    --navy:#0b1f3a;--navy2:#12325c;--ink:#14213a;--body:#26324a;--muted:#5b6678;--faint:#8a95a6;
+    --line:#e5e9f0;--bg:#f4f6fa;--surface:#fff;--sunken:#f7f9fc;
+    --orange:#e4621f;--orange-d:#c9531a;--green:#0f8a4d;--green-bg:#e8f6ee;--red:#b11722;--red-bg:#fdeceb;
+    --radius:14px;--mono:ui-monospace,"SF Mono",Menlo,Consolas,monospace;
+  }
+  *{box-sizing:border-box}
+  html{-webkit-text-size-adjust:100%;scroll-behavior:smooth}
+  @media (prefers-reduced-motion:reduce){html{scroll-behavior:auto}}
+  body{margin:0;background:var(--bg);color:var(--body);font:17px/1.6 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif}
+  a{color:var(--navy2)}
+  .skip{position:absolute;left:-9999px}.skip:focus{left:8px;top:8px;background:#fff;padding:8px 12px;border-radius:8px;z-index:20}
+  .wrap{max-width:1040px;margin:0 auto;padding:0 22px}
+  .btn{display:inline-flex;align-items:center;gap:8px;font-weight:600;border-radius:10px;border:1px solid transparent;padding:12px 20px;min-height:46px;cursor:pointer;text-decoration:none;font-size:16px}
+  .btn-primary{background:var(--orange);color:#fff}.btn-primary:hover{background:var(--orange-d)}
+  .btn-ghost{background:transparent;color:#fff;border-color:#ffffff55}.btn-ghost:hover{border-color:#fff}
+  .btn-ghost.dark{color:var(--navy2);border-color:var(--line)}.btn-ghost.dark:hover{background:var(--sunken)}
+  .btn:focus-visible,input:focus-visible{outline:3px solid var(--orange);outline-offset:2px}
+  .kicker{font-size:12px;font-weight:700;letter-spacing:.14em;text-transform:uppercase;color:var(--orange)}
+  .kicker::before{content:"";display:inline-block;width:18px;height:2px;background:var(--orange);vertical-align:middle;margin-right:8px;transform:translateY(-3px)}
+
+  /* top nav */
+  nav.top{position:sticky;top:0;z-index:10;background:rgba(11,31,58,.96);backdrop-filter:saturate(1.2) blur(6px)}
+  nav.top .inner{display:flex;align-items:center;justify-content:space-between;gap:16px;height:62px}
+  nav.top img{height:26px;width:auto;display:block}
+  nav.top .links{display:flex;align-items:center;gap:20px}
+  nav.top .links a{color:#cdd9ec;text-decoration:none;font-size:14px;font-weight:500}
+  nav.top .links a:hover{color:#fff}
+  nav.top .links .btn-primary{color:#fff}
+  @media (max-width:680px){nav.top .links a.hide-sm{display:none}}
+
+  /* hero */
+  header.hero{background:radial-gradient(1200px 500px at 70% -10%,#1b3c6b,transparent),linear-gradient(135deg,var(--navy),var(--navy2));color:#fff;position:relative;overflow:hidden}
+  header.hero .ghost{position:absolute;right:-40px;bottom:-60px;font-weight:800;font-size:260px;line-height:1;color:#ffffff09;letter-spacing:-.04em;pointer-events:none;user-select:none}
+  header.hero .inner{padding:72px 0 80px;position:relative;max-width:760px}
+  header.hero h1{font-size:clamp(34px,6vw,60px);line-height:1.05;letter-spacing:-.02em;margin:16px 0 18px;font-weight:800}
+  header.hero p.sub{font-size:clamp(17px,2.4vw,21px);color:#d4e0f1;margin:0 0 30px;max-width:60ch}
+  header.hero .cta{display:flex;flex-wrap:wrap;gap:14px;align-items:center}
+  header.hero .reassure{margin-top:20px;font-size:13.5px;color:#9fb4d4}
+
+  section{padding:64px 0}
+  section h2{font-size:clamp(24px,3.5vw,34px);line-height:1.15;letter-spacing:-.01em;color:var(--ink);margin:10px 0 14px;font-weight:800}
+  section .lead{font-size:18px;color:var(--muted);max-width:62ch;margin:0 0 8px}
+
+  /* proof / gasp */
+  .proof{background:var(--navy);color:#fff}
+  .proof h2{color:#fff}.proof .lead{color:#c9d6ea}
+  .proofcard{background:#0e264a;border:1px solid #1d3a63;border-radius:var(--radius);padding:22px 24px;margin-top:22px;max-width:620px}
+  .proofcard label{display:block;font-size:13px;color:#9fb4d4;font-weight:600;margin-bottom:6px}
+  .proofcard input{width:100%;font-family:var(--mono);font-size:14px;color:#eaf1fb;background:#0a1d3a;border:1px solid #244472;border-radius:9px;padding:11px 13px}
+  .fp{margin-top:14px;font-family:var(--mono);font-size:13px;display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+  .fp .val{color:#8df0bf;word-break:break-all}
+  .fp.broken .val{color:#ff9ea4;text-decoration:line-through}
+  .fp .tag{font-family:inherit;font-weight:700;font-size:11px;letter-spacing:.06em;text-transform:uppercase;padding:2px 8px;border-radius:999px}
+  .fp .tag.ok{background:var(--green-bg);color:var(--green)}
+  .fp .tag.bad{background:var(--red-bg);color:var(--red)}
+  .proofcard .hint{font-size:13px;color:#9fb4d4;margin:12px 0 0}
+  .proofcard .row{margin-top:14px;display:flex;gap:10px;flex-wrap:wrap}
+  .proofcard .mini{background:#16335c;color:#fff;border:1px solid #2b4f82;border-radius:9px;padding:9px 14px;font-weight:600;font-size:14px;cursor:pointer;min-height:42px}
+  .proofcard .mini:hover{background:#1d3e6d}
+
+  /* CIA triad */
+  .grid3{display:grid;grid-template-columns:repeat(3,1fr);gap:18px;margin-top:26px}
+  @media (max-width:760px){.grid3{grid-template-columns:1fr}}
+  .pcard{background:var(--surface);border:1px solid var(--line);border-radius:var(--radius);padding:22px 22px}
+  .pcard h3{margin:2px 0 6px;font-size:18px;color:var(--ink)}
+  .pcard p{margin:0;font-size:15px;color:var(--muted)}
+  .pcard .ic{font-size:20px}
+
+  /* how it works */
+  .steps{display:grid;grid-template-columns:repeat(4,1fr);gap:14px;margin-top:26px;counter-reset:s}
+  @media (max-width:760px){.steps{grid-template-columns:1fr 1fr}}
+  @media (max-width:440px){.steps{grid-template-columns:1fr}}
+  .step{background:var(--sunken);border:1px solid var(--line);border-radius:12px;padding:18px}
+  .step .n{width:28px;height:28px;border-radius:50%;background:var(--navy);color:#fff;display:grid;place-items:center;font-weight:700;font-size:13px;margin-bottom:10px}
+  .step h4{margin:0 0 4px;font-size:15px;color:var(--ink)}
+  .step p{margin:0;font-size:13.5px;color:var(--muted)}
+
+  /* governed strip */
+  .gov{background:var(--sunken)}
+  .govrow{display:flex;gap:16px;align-items:flex-start;margin-top:8px;flex-wrap:wrap}
+  .govrow .chip{flex:1 1 220px;background:#fff;border:1px solid var(--line);border-left:3px solid var(--orange);border-radius:10px;padding:14px 16px}
+  .govrow .chip b{color:var(--ink)}.govrow .chip span{display:block;color:var(--muted);font-size:14px;margin-top:2px}
+
+  /* final cta */
+  .final{background:linear-gradient(135deg,var(--navy),var(--navy2));color:#fff;text-align:center}
+  .final h2{color:#fff}.final p{color:#cdd9ec;max-width:56ch;margin:0 auto 24px}
+
+  footer{background:#0a1a31;color:#9fb4d4;font-size:14px}
+  footer .inner{padding:34px 0;display:flex;flex-wrap:wrap;gap:18px;justify-content:space-between;align-items:center}
+  footer img{height:22px;opacity:.9}
+  footer a{color:#cdd9ec;text-decoration:none;margin-right:16px}footer a:hover{color:#fff}
+  footer .sub{font-size:12.5px;color:#64748b;margin-top:8px}
+</style>
+</head>
+<body>
+<a href="#main" class="skip">Skip to content</a>
+
+<nav class="top" aria-label="Primary"><div class="wrap inner">
+  <a href="/home" aria-label="Veriark home"><img src="/assets/veriark-logo-white@2x.png" alt="Veriark"></a>
+  <div class="links">
+    <a href="/verify" class="hide-sm">Verify</a>
+    <a href="/trust" class="hide-sm">Trust floor</a>
+    <a href="/portal" class="hide-sm">Client portal</a>
+    <a href="#consult" class="btn btn-primary">Request a consult</a>
+  </div>
+</div></nav>
+
+<header class="hero"><div class="wrap"><div class="inner">
+  <span class="ghost" aria-hidden="true">V</span>
+  <span class="kicker">Managed security · Governed AI</span>
+  <h1>Managed security you can verify.</h1>
+  <p class="sub">Veriark is your security partner — we learn your networks, systems, and business, then defend their availability, confidentiality, and integrity. With Governed AI, every action is authorized, human-approved, and provable. You don't have to trust us — you can check our work.</p>
+  <div class="cta">
+    <a href="#consult" class="btn btn-primary">Request a consult</a>
+    <a href="/verify" class="btn btn-ghost">See it verify itself →</a>
+  </div>
+  <p class="reassure">No self-service sign-up. Access begins with a conversation — we scope your environment first.</p>
+</div></div></header>
+
+<main id="main">
+
+  <section class="proof"><div class="wrap">
+    <span class="kicker">Proof, not promises</span>
+    <h2>Every action leaves a fingerprint you can check.</h2>
+    <p class="lead">Security vendors ask you to take their word for it. We don't. Everything we do is sealed with a cryptographic fingerprint — change one character and it breaks, visibly. Try it:</p>
+    <div class="proofcard">
+      <label for="demo">A line from a security action — edit it</label>
+      <input id="demo" spellcheck="false" value="Disabled compromised account, blocked source 203.0.113.77">
+      <div class="fp" id="fp"><span>Fingerprint (SHA-256):</span> <span class="val" id="fpval">…</span> <span class="tag ok" id="fptag">matches</span></div>
+      <p class="hint" id="hint">Change any character above — the fingerprint changes completely and no longer matches the sealed record. That's how tampering becomes obvious.</p>
+      <div class="row">
+        <button class="mini" id="reset" type="button">Reset</button>
+        <a class="btn btn-ghost" href="/verify" style="color:#fff;border-color:#ffffff55">Verify a real signed incident yourself →</a>
+      </div>
+    </div>
+  </div></section>
+
+  <section><div class="wrap">
+    <span class="kicker">What we defend</span>
+    <h2>Your systems — available, confidential, intact.</h2>
+    <p class="lead">The three things security actually has to protect. We treat them as the job, not a slogan.</p>
+    <div class="grid3">
+      <div class="pcard"><div class="ic" aria-hidden="true">🟢</div><h3>Available</h3><p>Your systems stay up and reachable for the people who depend on them — we detect and contain what threatens uptime.</p></div>
+      <div class="pcard"><div class="ic" aria-hidden="true">🔒</div><h3>Confidential</h3><p>Your data stays seen only by those who should see it — we watch identity, access, and exposure across your environment.</p></div>
+      <div class="pcard"><div class="ic" aria-hidden="true">🛡️</div><h3>Intact</h3><p>Your systems and records stay unaltered and trustworthy — and our own work is tamper-evident, so integrity is provable both ways.</p></div>
+    </div>
+  </div></section>
+
+  <section class="gov"><div class="wrap">
+    <span class="kicker">How Governed AI works</span>
+    <h2>AI does the watching. People stay in command. The record proves it.</h2>
+    <p class="lead">Governed AI is our method: speed from automation, judgment kept with humans, and a verifiable record of every decision. It is not an autonomous system turned loose on your network.</p>
+    <div class="govrow">
+      <div class="chip"><b>Authorized</b><span>Every consequential action is checked against policy first — denied by default unless it's allowed.</span></div>
+      <div class="chip"><b>Human-approved</b><span>A Veriark analyst approves anything that touches your systems. The AI recommends; a person decides.</span></div>
+      <div class="chip"><b>Provable</b><span>Each action is sealed as tamper-evident evidence and anchored to an append-only ledger you can verify.</span></div>
+    </div>
+  </div></section>
+
+  <section><div class="wrap">
+    <span class="kicker">How we work together</span>
+    <h2>It starts with a conversation — not a credit card.</h2>
+    <p class="lead">Veriark is a managed service. You don't operate the platform; we do — and we show you everything.</p>
+    <div class="steps">
+      <div class="step"><div class="n">1</div><h4>Consult</h4><p>We learn your environment, systems, and risks, and scope the right coverage.</p></div>
+      <div class="step"><div class="n">2</div><h4>Onboard</h4><p>We connect to your tools and stand up your coverage — no self-setup required.</p></div>
+      <div class="step"><div class="n">3</div><h4>We operate</h4><p>Our analysts run your security around your agreed service levels, governed end to end.</p></div>
+      <div class="step"><div class="n">4</div><h4>You verify</h4><p>A read-only portal, scheduled reports, and evidence you can check independently.</p></div>
+    </div>
+  </div></section>
+
+  <section style="padding-top:0"><div class="wrap">
+    <div class="pcard" style="border-left:3px solid var(--orange)">
+      <span class="kicker">Honesty</span>
+      <h2 style="font-size:22px;margin-top:8px">We publish what we guarantee — and what we refuse to claim.</h2>
+      <p class="lead" style="margin-bottom:14px">No vendor can promise total protection, and we don't. Our trust floor is public and the same for every client: the guarantees, the human gates, and the claims we will not make.</p>
+      <a href="/trust" class="btn btn-ghost dark">Read the trust floor →</a>
+    </div>
+  </div></section>
+
+  <section class="final" id="consult"><div class="wrap">
+    <span class="kicker" style="color:#f6a27a">Request a consult</span>
+    <h2>See your environment defended — and proven.</h2>
+    <p>Access to Veriark starts with a scoping conversation. Tell us a little about your organization and we'll set one up — no obligation, no self-service sign-up.</p>
+    <a href="/support" class="btn btn-primary">Request a consult</a>
+  </div></section>
+
+</main>
+
+<footer><div class="wrap inner">
+  <div>
+    <img src="/assets/veriark-logo-white@2x.png" alt="Veriark">
+    <div class="sub">Managed security, governed and provable.</div>
+  </div>
+  <div>
+    <a href="/verify">Verify</a><a href="/trust">Trust floor</a><a href="/support">Support</a><a href="/portal">Client portal</a><a href="/app">Analyst sign-in</a>
+  </div>
+</div></footer>
+
+<script>
+(() => {
+  "use strict";
+  const input = document.getElementById("demo");
+  const val = document.getElementById("fpval");
+  const tag = document.getElementById("fptag");
+  const fp = document.getElementById("fp");
+  const original = input.value;
+  let sealed = null; // the fingerprint of the original, "sealed" value
+  const hex = (b) => [...new Uint8Array(b)].map((x) => x.toString(16).padStart(2, "0")).join("");
+  const hash = async (s) => hex(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(s)));
+  const render = async () => {
+    if (!crypto || !crypto.subtle) { val.textContent = "(needs a secure connection)"; return; }
+    const h = await hash(input.value);
+    val.textContent = h.slice(0, 32) + "…";
+    const matches = h === sealed;
+    fp.classList.toggle("broken", !matches);
+    tag.className = "tag " + (matches ? "ok" : "bad");
+    tag.textContent = matches ? "matches the sealed record" : "tampered — does not match";
+  };
+  const init = async () => {
+    if (!crypto || !crypto.subtle) { val.textContent = "(secure connection required)"; tag.remove(); return; }
+    sealed = await hash(original);
+    await render();
+  };
+  input.addEventListener("input", render);
+  document.getElementById("reset").addEventListener("click", () => { input.value = original; render(); });
+  init();
+})();
+</script>
+</body>
+</html>
