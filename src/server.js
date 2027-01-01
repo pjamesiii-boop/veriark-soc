@@ -85,7 +85,7 @@ const intel = process.env.SOC_INTEL_PROVIDER === "procured" ? new ProcuredIntelP
 const notifier = new Notifier();
 const operatorWebhook = process.env.SOC_OPERATOR_ALERT_WEBHOOK || "";       // Veriark team channel (ntfy/Slack/custom)
 const publicUrl = (process.env.SOC_PUBLIC_URL || "").replace(/\/+$/, "");    // for actionable links in alerts
-const alertLink = (channel) => publicUrl ? (channel === "client" ? `${publicUrl}/portal.html` : `${publicUrl}/`) : null;
+const alertLink = (channel) => publicUrl ? (channel === "client" ? `${publicUrl}/portal.html` : `${publicUrl}/app`) : null;  // operator → console (/app after the front-door swap)
 
 // fireAlerts sends one trigger's alerts for an incident across the operator channel (always, if
 // configured) and the client channel (if the engagement set a webhook). Each send is deduped +
@@ -578,7 +578,10 @@ async function currentAnalyst(req) {
 
 const MIME = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".svg": "image/svg+xml", ".ico": "image/x-icon", ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp" };
 async function serveStatic(res, urlPath) {
-  const rel = urlPath === "/" ? "/index.html" : urlPath === "/home" ? "/home.html" : urlPath === "/portal" ? "/portal.html" : urlPath === "/trust" ? "/trust.html" : urlPath === "/verify" ? "/verify.html" : urlPath === "/support" ? "/support.html" : urlPath;
+  // Front door = marketing. The operator console now lives at /app (was /). home.html already routes
+  // "Analyst sign-in" → /app; the console is self-contained (overlay login, absolute assets), so it is
+  // unaffected by the path move.
+  const rel = urlPath === "/" ? "/home.html" : urlPath === "/home" ? "/home.html" : urlPath === "/app" ? "/index.html" : urlPath === "/portal" ? "/portal.html" : urlPath === "/trust" ? "/trust.html" : urlPath === "/verify" ? "/verify.html" : urlPath === "/support" ? "/support.html" : urlPath;
   const file = normalize(join(PUB, rel));
   if (file !== PUB && !file.startsWith(PUB + sep)) return sendJSON(res, 403, { error: "forbidden" }); // trailing-sep guard: a sibling dir can't satisfy the prefix
   try {
