@@ -17,6 +17,22 @@ export function buildPostureContent(institution, agg, { start, end, generatedAt 
     institution: { name: institution.name, slug: institution.slug },
     period: { start: new Date(start).toISOString(), end: new Date(end).toISOString(), days },
     generatedAt: new Date(generatedAt).toISOString(),
+    // Value-forward headline — plain language, derived from the real aggregates, so the client sees the
+    // value delivered this period at a glance before the detail tables.
+    valueSummary: {
+      headline: inc.total === 0
+        ? `Over the last ${days} day${days === 1 ? "" : "s"}, no incidents required action — Veriark monitored your environment continuously.`
+        : `Over the last ${days} day${days === 1 ? "" : "s"}, Veriark handled ${inc.total} incident${inc.total === 1 ? "" : "s"}`
+          + `${inc.contained ? `, containing ${inc.contained}` : ""}`
+          + `${inc.failed ? ` · ${inc.failed} could not be contained` : ""}`
+          + `${inc.open ? ` · ${inc.open} still open` : ""}.`,
+      points: [
+        ...(inc.total ? [`${inc.contained} of ${inc.total} incident${inc.total === 1 ? "" : "s"} contained${inc.failed ? `; ${inc.failed} not contained` : ""}`] : []),
+        ...(inc.detections ? [`${inc.detections} first surfaced by Veriark's own detection (not reported to us by your own tools)`] : []),
+        compliancePct === null ? "No incident reached an SLA deadline this period" : `${compliancePct}% on-time containment (${inc.sla_met} of ${concluded} measured; excludes incidents still within their SLA window)`,
+        `${agg.consequentialApprovals} consequential action${agg.consequentialApprovals === 1 ? "" : "s"} governed, human-approved, and recorded to the evidence ledger`,
+      ],
+    },
     summary: {
       incidentsHandled: inc.total, contained: inc.contained, declined: inc.declined,
       blocked: inc.blocked, failed: inc.failed, open: inc.open,
@@ -87,6 +103,11 @@ export function renderPostureHTML(report) {
   <div class="sub">Security posture · ${esc(fmtDate(c.period.start))} – ${esc(fmtDate(c.period.end))} (${esc(c.period.days)} days)</div>
   <div class="sub">Generated ${esc(fmtDate(c.generatedAt))}${report.cadence && report.cadence !== "on_demand" ? ` · ${esc(report.cadence)} cadence` : ""}</div>
   <div class="pills">${anchored}<span class="pill ok">✓ Recomputable integrity hash</span></div>
+${c.valueSummary ? `  <div class="card" style="border-color:#2a5a8f;background:#0f2038">
+    <h2 style="color:#8ab6ff">This period, at a glance</h2>
+    <p style="font-size:17px;margin:2px 0 10px;color:var(--ink)">${esc(c.valueSummary.headline)}</p>
+    <ul style="margin:0;padding-left:20px;color:var(--muted)">${c.valueSummary.points.map((x) => `<li style="margin:4px 0">${esc(x)}</li>`).join("")}</ul>
+  </div>` : ""}
 
   <div class="card"><h2>Incidents handled</h2>
     <div class="stats">

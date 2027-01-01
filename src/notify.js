@@ -79,6 +79,27 @@ export function alertPayload({ trigger, channel, row, institutionName, link }) {
   };
 }
 
+// Build the notification body for a freshly-generated periodic posture report. `channel`
+// ('operator'|'client') only changes the link target. Small by design: the value headline + a link to
+// the full, verifiable report — never the report content itself.
+export function reportPayload({ channel, report, cadence, institutionName, link }) {
+  const c = report.content || {};
+  const p = c.period || {};
+  const period = `${String(p.start || "").slice(0, 10)} → ${String(p.end || "").slice(0, 10)}`;
+  const vs = c.valueSummary || {};
+  const cad = cadence && cadence !== "on_demand" ? cadence : "security";
+  return {
+    event: "posture_report",
+    channel,
+    title: `[Veriark SOC] Your ${cad} security report is ready — ${institutionName}`,
+    message: `${vs.headline || "Your security posture report is ready."}${(vs.points || []).length ? "\n• " + vs.points.join("\n• ") : ""}${report.anchored ? "" : "\nNote: the external ledger seal for this report is pending."}`,
+    priority: 3,
+    tags: ["bar_chart", "posture_report"],
+    report: { institution: institutionName, period, days: p.days ?? null, hash: report.hash, anchored: !!report.anchored },
+    link,
+  };
+}
+
 export class Notifier {
   #fetch;
   #timeoutMs;

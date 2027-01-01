@@ -31,7 +31,7 @@ import { rulesForEventType, detectKey, detectionCatalogue, getRule, parseDetectK
 import { buildIdentityLens } from "./itdr.js";
 import { prioritize, exposurePosture, EXPOSURE_STATUSES } from "./ctem.js";
 import { MockIntelProvider, ProcuredIntelProvider, enrichIndicators } from "./intel.js";
-import { Notifier, alertPayload, webhookBlockedReason } from "./notify.js";
+import { Notifier, alertPayload, reportPayload, webhookBlockedReason } from "./notify.js";
 import { buildReport, renderReportHTML } from "./report.js";
 import { buildPostureContent, renderPostureHTML } from "./posture.js";
 import { TRUST_FLOOR } from "./trust-floor.js";
@@ -433,20 +433,50 @@ async function generatePostureReport(inst, { since, until, cadence = "on_demand"
   }
   const row = await store.createPostureReport(inst.id, { periodStart: since, periodEnd: until, cadence, content, hash: ev.hash, anchored, anchorNote, generatedBy });
   await store.logAccess({ institutionId: inst.id, actorKind: generatedBy ? "analyst" : "system", actor: generatedBy || "scheduler", action: "posture_report_generated", detail: `${cadence} · ${String(since).slice(0, 10)}→${String(until).slice(0, 10)}` }).catch(() => {});
+  // D5 delivery: on a SCHEDULED (weekly/monthly) report, proactively notify the client (and operator)
+  // that their value report is ready — with a link, never the content. On-demand generation does not
+  // auto-notify (the operator is already looking at it).
+  if (cadence && cadence !== "on_demand") await fireReportAlerts(inst, { content, hash: ev.hash, anchored }, cadence);
   return row;
 }
 
-// Scheduled: generate due weekly/monthly reports for clients whose engagement set a cadence.
-async function runReportSweep() {
-  for (const [cadence, days] of [["weekly", 7], ["monthly", 30]]) {
-    let due = [];
-    try { due = await store.institutionsDueForReport(cadence, days); } catch (e) { console.warn("[report-sweep] due check:", e.message); continue; }
-    for (const inst of due) {
-      const until = new Date(); const since = new Date(until.getTime() - days * 86_400_000);
-      try { await generatePostureReport(inst, { since: since.toISOString(), until: until.toISOString(), cadence, generatedBy: "scheduler" }); }
-      catch (e) { console.warn(`[report-sweep] ${inst.slug}:`, e.message); }
-    }
+// Deliver a "your report is ready" notification to the operator channel (always, if configured) and the
+// client channel (if the engagement set a webhook). Never throws — delivery must not break the sweep.
+// Outcome is recorded honestly in the access log (sent / failed / skipped).
+async function fireReportAlerts(inst, report, cadence) {
+  const channels = [
+    { channel: "operator", url: operatorWebhook },
+    { channel: "client", url: inst.alert_webhook_url || "" },
+  ];
+  for (const { channel, url } of channels) {
+    try {
+      let status, detail;
+      if (!url) { status = "skipped"; detail = `no ${channel} webhook configured`; }
+      else {
+        const res = await notifier.post(url, reportPayload({ channel, report, cadence, institutionName: inst.name, link: alertLink(channel) }));
+        status = res.ok ? "sent" : "failed"; detail = res.detail;
+      }
+      await store.logAccess({ institutionId: inst.id, actorKind: "system", actor: "report-delivery", action: "posture_report_notified", detail: `${cadence}/${channel}: ${status} — ${detail}` }).catch(() => {});
+    } catch (e) { console.warn(`[report-delivery] ${cadence}/${channel} for ${inst.slug}:`, e.message); }
   }
+}
+
+// Scheduled: generate due weekly/monthly reports for clients whose engagement set a cadence.
+// Advisory-locked (like runSlaSweep) so two app instances can't both generate + double-NOTIFY a client
+// for the same due window (institutionsDueForReport's NOT-EXISTS check is not a cross-instance mutex).
+const REPORT_SWEEP_LOCK = "veriark:report_sweep";
+async function runReportSweep() {
+  await db.withAdvisoryLock(REPORT_SWEEP_LOCK, async () => {
+    for (const [cadence, days] of [["weekly", 7], ["monthly", 30]]) {
+      let due = [];
+      try { due = await store.institutionsDueForReport(cadence, days); } catch (e) { console.warn("[report-sweep] due check:", e.message); continue; }
+      for (const inst of due) {
+        const until = new Date(); const since = new Date(until.getTime() - days * 86_400_000);
+        try { await generatePostureReport(inst, { since: since.toISOString(), until: until.toISOString(), cadence, generatedBy: "scheduler" }); }
+        catch (e) { console.warn(`[report-sweep] ${inst.slug}:`, e.message); }
+      }
+    }
+  });
 }
 
 function reportRowView(r) {

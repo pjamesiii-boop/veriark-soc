@@ -853,7 +853,7 @@ export class IncidentStore {
   // Institutions whose cadence is due: no report of that cadence with period_end within the last interval.
   async institutionsDueForReport(cadence, intervalDays) {
     return (await this.db.query(`
-      SELECT i.id, i.slug, i.name FROM institutions i
+      SELECT i.id, i.slug, i.name, i.alert_webhook_url FROM institutions i
       WHERE i.report_cadence = $1
         AND NOT EXISTS (
           SELECT 1 FROM posture_reports r
