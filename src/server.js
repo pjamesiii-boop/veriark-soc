@@ -670,6 +670,7 @@ const server = http.createServer(async (req, res) => {
     // check the hybrid Ed25519 + ML-DSA-65 signatures against /api/evidence-keys, see the ledger anchor.
     // Deterministic content + memoized (built/signed/anchored once per process). ----
     if (req.method === "GET" && p === "/api/sample-evidence") {
+      // Build + sign once (deterministic). Cache the package, but NOT a failed anchor.
       if (!sampleEvidence) {
         const ev = new EvidencePackage({
           incident: { id: "SAMPLE-0001", summary: "Simulated: credential-stuffing burst against the edge auth gateway", target: "auth-gateway-03", severity: "high", detectedAt: "2026-12-31T12:00:00.000Z", rule: "brute_force" },
@@ -681,13 +682,21 @@ const server = http.createServer(async (req, res) => {
           generatedAt: "2026-12-31T12:03:05.000Z",
         });
         ev.signatures = evidenceSigner.sign(ev.hash);
-        if (live) {
-          try { await gov.ingestEvents("veriark-soc", randomUUID(), [{ event_type: "veriark.sample.evidence", event_payload: { hash: ev.hash, at: ev.content.generatedAt }, idempotency_key: `sample-evidence:${ev.hash}` }]); ev.anchored = true; }
-          catch (e) { ev.anchored = false; ev.anchorNote = `anchor unavailable: ${e.message}`; }
-        } else {
-          ev.anchored = false; ev.anchorNote = "no live ledger connected — integrity is local-only";
+        sampleEvidence = { content: ev.content, hash: ev.hash, signatures: ev.signatures, anchored: false, anchorNote: "anchor pending", keyId: evidenceSigner.keyId };
+      }
+      // Attempt the anchor until it succeeds — a failed anchor is never cached (self-heals transients).
+      // Deterministic v4-shaped execution_id from the hash + a PAIRED idempotency_key, so re-anchoring
+      // after any restart is an idempotent replay — not a 409 idempotency_key_reused_for_different_execution.
+      if (!sampleEvidence.anchored) {
+        if (!live) { sampleEvidence.anchorNote = "no live ledger connected — integrity is local-only"; }
+        else {
+          const h = sampleEvidence.hash;
+          const execId = `${h.slice(0, 8)}-${h.slice(8, 12)}-4${h.slice(13, 16)}-${"89ab"[parseInt(h[16], 16) % 4]}${h.slice(17, 20)}-${h.slice(20, 32)}`;
+          try {
+            await gov.ingestEvents("veriark-soc", execId, [{ event_type: "veriark.sample.evidence", event_payload: { hash: h, at: sampleEvidence.content.generatedAt }, idempotency_key: `sample-evidence:${execId}` }]);
+            sampleEvidence.anchored = true; sampleEvidence.anchorNote = null;
+          } catch (e) { sampleEvidence.anchorNote = `anchor pending: ${e.message}`; }
         }
-        sampleEvidence = { content: ev.content, hash: ev.hash, signatures: ev.signatures, anchored: ev.anchored, anchorNote: ev.anchorNote, keyId: evidenceSigner.keyId };
       }
       return sendJSON(res, 200, sampleEvidence);
     }
