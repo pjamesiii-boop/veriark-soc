@@ -32,7 +32,7 @@
     "gasp_delivered": true,
     "shown_not_narrated": true,
     "witnessed": "path",
-    "_note": "All four core gasps (governed gate, AI-investigation replay, post-quantum badge, exposure-under-active-attack) are delivered and SHOWN (not narrated) to the authenticated operator — a real witness with a real path. BUT they are NOT publicly witnessable: a stranger reaches only /trust (honest narration) + /api/evidence-keys (public keys, no in-browser verifier in this repo). Operator-whole = astonishes; public-whole = real-but-invisible. The external witness path is the highest-leverage Target investment."
+    "_note": "All four core gasps (governed gate, AI-investigation replay, post-quantum badge, exposure-under-active-attack) are delivered and SHOWN (not narrated) to the authenticated operator. UPDATE 2027-01-01: the external-witness gap (previously the highest-leverage Target investment) is now substantially closed — a public /verify surface lets a STRANGER verify a real signed+anchored evidence sample in their own browser (client-side SHA-256 recompute + Ed25519 verify against /api/evidence-keys + anchor), with a live break-it panel demonstrating that the signature cannot be forged. Remaining increment for full public parity: in-browser ML-DSA-65 verification via self-hosted WASM (PQC is present + offline-verifiable today). Built + browser-verified; not yet deployed to prod (founder deploy heads-up pending)."
   },
   "floor_surfaces_below_unaccepted": 1,
   "_floor_note": "One below-floor user-visible surface not yet founder-accepted: support/external-witness (no in-product support path; differentiator not publicly witnessable). This gates production-GENERAL, not controlled-beta — hence verdict production-limited.",

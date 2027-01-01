@@ -61,6 +61,7 @@ const sensor = process.env.SOC_SENSOR === "procured" ? new ProcuredSensor() : ne
 // E3 — crypto-agility: one signer per process hybrid-signs every evidence hash (Ed25519 + ML-DSA-65 when
 // the runtime supports PQC). Keys from env (stable published identity) or ephemeral demo keys at boot.
 const evidenceSigner = new EvidenceSigner();
+let sampleEvidence = null; // memoized public sample (built + signed + anchored once) for /verify
 const eng = new SOCEngine({ gov, sensor, ledgerEnabled: live, product: "veriark-soc", operation, signer: evidenceSigner });
 const pbEngine = new PlaybookEngine({ gov, sensor, ledgerEnabled: live, product: "veriark-soc", signer: evidenceSigner });
 // B7 — governed agentic SOC. The reasoner is the live Claude agent when ANTHROPIC_API_KEY is set, else the
@@ -544,7 +545,7 @@ async function currentAnalyst(req) {
 
 const MIME = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".svg": "image/svg+xml", ".ico": "image/x-icon", ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp" };
 async function serveStatic(res, urlPath) {
-  const rel = urlPath === "/" ? "/index.html" : urlPath === "/portal" ? "/portal.html" : urlPath === "/trust" ? "/trust.html" : urlPath;
+  const rel = urlPath === "/" ? "/index.html" : urlPath === "/portal" ? "/portal.html" : urlPath === "/trust" ? "/trust.html" : urlPath === "/verify" ? "/verify.html" : urlPath;
   const file = normalize(join(PUB, rel));
   if (file !== PUB && !file.startsWith(PUB + sep)) return sendJSON(res, 403, { error: "forbidden" }); // trailing-sep guard: a sibling dir can't satisfy the prefix
   try {
@@ -627,6 +628,32 @@ const server = http.createServer(async (req, res) => {
           ? "EPHEMERAL demo key — regenerated each boot; not a stable published identity. Provision VERIARK_SIGNING_ED25519_PEM / _MLDSA_PEM for a durable key."
           : "Stable published signing identity. Verify: recompute sha-256 over the evidence content, then verify each signature with the matching public key (SPKI DER, base64).",
       });
+    }
+    // ---- public: a REAL signed + anchored SAMPLE evidence package (synthetic data, NO client info) so a
+    // stranger can verify Veriark's governance evidence themselves at /verify — recompute the sha-256 hash,
+    // check the hybrid Ed25519 + ML-DSA-65 signatures against /api/evidence-keys, see the ledger anchor.
+    // Deterministic content + memoized (built/signed/anchored once per process). ----
+    if (req.method === "GET" && p === "/api/sample-evidence") {
+      if (!sampleEvidence) {
+        const ev = new EvidencePackage({
+          incident: { id: "SAMPLE-0001", summary: "Simulated: credential-stuffing burst against the edge auth gateway", target: "auth-gateway-03", severity: "high", detectedAt: "2026-12-31T12:00:00.000Z", rule: "brute_force" },
+          decision: { operation: "soc.contain", allowed: false, reason: "high-severity containment requires human approval (deny-by-default)", correlationId: "sample-correlation-0001" },
+          approval: { by: "senior analyst (demo)", role: "senior", at: "2026-12-31T12:03:00.000Z", note: "confirmed malicious; approved source-IP block" },
+          action: { operation: "disable_source_ip", target: "203.0.113.77", result: "contained (simulated sensor)" },
+          chainOfCustody: { executionId: "sample-exec-0001", events: ["alert_received", "governance_decision", "action_held", "action_approved", "action_executed", "evidence_emitted"] },
+          sources: ["detection:brute_force", "asset:auth-gateway-03"],
+          generatedAt: "2026-12-31T12:03:05.000Z",
+        });
+        ev.signatures = evidenceSigner.sign(ev.hash);
+        if (live) {
+          try { await gov.ingestEvents("veriark-soc", "sample-evidence-anchor", [{ type: "veriark.sample.evidence", hash: ev.hash, at: ev.content.generatedAt }]); ev.anchored = true; }
+          catch (e) { ev.anchored = false; ev.anchorNote = `anchor unavailable: ${e.message}`; }
+        } else {
+          ev.anchored = false; ev.anchorNote = "no live ledger connected — integrity is local-only";
+        }
+        sampleEvidence = { content: ev.content, hash: ev.hash, signatures: ev.signatures, anchored: ev.anchored, anchorNote: ev.anchorNote, keyId: evidenceSigner.keyId };
+      }
+      return sendJSON(res, 200, sampleEvidence);
     }
     // ---- public: health check (DB reachable?) — for deploy/load-balancer probes ----
     if (req.method === "GET" && p === "/healthz") {
