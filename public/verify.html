@@ -70,7 +70,7 @@
   <header>
     <div class="brand"><img src="/assets/veriark-logo-white@2x.png" alt="Veriark"></div>
     <h1>Verify it yourself</h1>
-    <p>Don't trust our word — check the math. Every governance action Veriark takes is sealed as evidence you can verify <strong>in your own browser</strong>: recompute the fingerprint, check the signature, see the ledger anchor. Nothing here trusts our server.</p>
+    <p>Don't trust our word — check the math. Every governance action Veriark takes is sealed as evidence you can verify <strong>in your own browser</strong>: recompute the fingerprint, check the signature, see the ledger anchor. The cryptography runs entirely on your device. One caveat we state plainly: the public key comes from us — confirm its fingerprint out-of-band to fully close the loop (explained below).</p>
   </header>
 
   <main id="main">
@@ -100,6 +100,7 @@
       <p class="keyline" id="keyline">Signing identity: <code id="keyId">loading…</code> · <a href="/api/evidence-keys" id="keysLink">published public keys</a></p>
       <div class="honest" id="honest">
         <strong>What each layer proves (plainly):</strong> Integrity is an unkeyed checksum — anyone who edits the content can recompute it, so a green integrity check alone proves nothing about <em>who</em> made it. <strong>Authenticity</strong> is the signature: only Veriark's private key can produce it, and it cannot be forged from the public key. Try it — edit a field, press <em>Recompute hash</em> so integrity goes green again, then Verify: authenticity still fails. That's the point.
+        <br><br><strong>One honest caveat (key provenance):</strong> authenticity is only as trustworthy as the public key you checked against — and you fetched that key from us. A server that served a fake key <em>and</em> a matching signature would also show green. To fully close the loop, confirm the key fingerprint <code id="honestKeyId">…</code> against a second source: the <a href="/api/evidence-keys">published keys endpoint</a>, our <code>/.well-known/veriark-evidence-keys.json</code>, or a copy you saved earlier.
       </div>
     </section>
 
@@ -129,6 +130,7 @@
 
   // ---- canonical JSON + SHA-256 (must match the server: sort keys recursively, JSON.stringify) ----
   const canonicalize = (v) => {
+    if (v === undefined) return null;                    // match the server exactly (evidence.js)
     if (v === null || typeof v !== "object") return v;
     if (Array.isArray(v)) return v.map(canonicalize);
     return Object.keys(v).sort().reduce((o, k) => { o[k] = canonicalize(v[k]); return o; }, {});
@@ -136,6 +138,8 @@
   const hex = (buf) => [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, "0")).join("");
   const sha256 = async (obj) => hex(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(JSON.stringify(canonicalize(obj)))));
   const b64bytes = (b64) => { const s = atob(b64); const a = new Uint8Array(s.length); for (let i = 0; i < s.length; i++) a[i] = s.charCodeAt(i); return a; };
+  // Escape any attacker-controlled value before it touches innerHTML (pasted evidence is untrusted).
+  const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 
   let ed25519Supported = true;
   const verifyEd25519 = async (spkiB64, sigB64, hashHex) => {
@@ -160,7 +164,7 @@
   const verify = async () => {
     const { obj, error } = parseEvidence();
     if (error) {
-      setRow("r-integrity", "fail", "Integrity — can't check", error);
+      setRow("r-integrity", "fail", "Integrity — can't check", esc(error));
       ["r-auth", "r-pqc", "r-anchor"].forEach((id) => setRow(id, "warn", $(id).querySelector(".t").textContent.split(" — ")[0] + " — not checked", "Fix the JSON above, then Verify again."));
       return;
     }
@@ -170,39 +174,42 @@
     setRow("r-integrity", integrityOK ? "pass" : "fail",
       integrityOK ? "Integrity — content matches its fingerprint" : "Integrity — TAMPER DETECTED",
       integrityOK ? `Your browser recomputed SHA-256 and got the same hash: <code>${recomputed.slice(0, 24)}…</code>`
-                  : `The content no longer matches its stated hash. Recomputed <code>${recomputed.slice(0, 16)}…</code> but the package claims <code>${String(obj.hash).slice(0, 16)}…</code>.`);
-    // 2) Authenticity (Ed25519)
+                  : `The content no longer matches its stated hash. Recomputed <code>${recomputed.slice(0, 16)}…</code> but the package claims <code>${esc(String(obj.hash).slice(0, 16))}…</code>.`);
+    // 2) Authenticity (Ed25519) — the signature is over the hash, which must bind THIS content, so it is
+    // only meaningful when integrity holds. Gate on integrity so a valid sig over a stale hash can't read green.
     const sigs = Array.isArray(obj.signatures) ? obj.signatures : [];
     const ed = sigs.find((s) => s && s.alg === "ed25519");
-    if (!keyset) {
-      setRow("r-auth", "warn", "Authenticity — keys unavailable", "Couldn't load Veriark's public keys to check the signature.");
+    const edPub = keyset && (keyset.keys || []).find((k) => k.alg === "ed25519");
+    if (!integrityOK) {
+      setRow("r-auth", "warn", "Authenticity — not bound to this content", "A signature vouches for the signed hash — but the content no longer matches that hash. Fix integrity first, or a valid signature wouldn't cover what you see.");
+    } else if (!keyset || !edPub) {
+      setRow("r-auth", "warn", "Authenticity — key unavailable", "Couldn't load Veriark's Ed25519 public key to check the signature against.");
     } else if (!ed) {
       setRow("r-auth", "fail", "Authenticity — no signature", "This package carries no Ed25519 signature.");
     } else if (!ed25519Supported) {
       setRow("r-auth", "warn", "Authenticity — not checkable here", "Your browser doesn't expose Ed25519 in WebCrypto. The signature is still verifiable offline with the published key.");
     } else if (keyset.keyId && ed.keyId && ed.keyId !== keyset.keyId) {
-      setRow("r-auth", "warn", "Authenticity — different key", `Signed by key <code>${ed.keyId}</code>, not the currently published <code>${keyset.keyId}</code> (rotated or ephemeral).`);
+      setRow("r-auth", "warn", "Authenticity — different key", `Signed by key <code>${esc(ed.keyId)}</code>, not the currently published <code>${esc(keyset.keyId)}</code> (rotated or ephemeral).`);
     } else {
-      const pub = (keyset.keys || []).find((k) => k.alg === "ed25519");
       let ok = false, err = null;
-      try { ok = await verifyEd25519(pub.publicKey, ed.sig, obj.hash); } catch (e) { err = e.message; }
+      try { ok = await verifyEd25519(edPub.publicKey, ed.sig, obj.hash); } catch (e) { err = e.message; }
       setRow("r-auth", ok ? "pass" : "fail",
         ok ? "Authenticity — signed by Veriark's key" : "Authenticity — SIGNATURE INVALID",
-        ok ? `Verified the Ed25519 signature over the hash against key <code>${keyset.keyId}</code>. Only Veriark's private key can produce this.`
-           : (err ? "Could not verify: " + err : "The signature does not match this hash and this key — it was not signed by Veriark, or the hash was changed after signing."));
+        ok ? `Verified the Ed25519 signature over the hash against key <code>${esc(keyset.keyId)}</code>. Only Veriark's private key can produce it — <em>as long as that key is genuinely ours</em> (confirm its fingerprint out-of-band; see below).`
+           : (err ? "Could not verify: " + esc(err) : "The signature does not match this hash and this key — it was not signed by Veriark, or the hash was changed after signing."));
     }
     // 3) PQC present
     const pqc = sigs.find((s) => s && s.alg === "ml-dsa-65");
     setRow("r-pqc", pqc ? "pass" : "warn",
-      pqc ? "Post-quantum signature — present" : "Post-quantum signature — absent",
-      pqc ? `An ML-DSA-65 (FIPS 204) signature is attached (key <code>${pqc.keyId || "?"}</code>), verifiable offline with the published key.`
+      pqc ? "Post-quantum signature — attached" : "Post-quantum signature — absent",
+      pqc ? `Attached but <strong>not yet checked in your browser</strong>: an ML-DSA-65 (FIPS 204) signature (key <code>${esc(pqc.keyId || "?")}</code>), verifiable offline with the published key. In-browser ML-DSA verification (self-hosted WASM) is the next increment.`
           : "No post-quantum signature on this package.");
     // 4) Provenance
     const anchored = obj.anchored === true;
     setRow("r-anchor", anchored ? "pass" : "warn",
       anchored ? "Provenance — anchored to the ledger" : "Provenance — not anchored",
       anchored ? "This fingerprint was written to Raptor's append-only ledger when the evidence was emitted."
-               : (obj.anchorNote ? String(obj.anchorNote) : "No ledger anchor recorded on this package."));
+               : (obj.anchorNote ? esc(String(obj.anchorNote)) : "No ledger anchor recorded on this package."));
   };
 
   const tamper = () => {
@@ -226,6 +233,11 @@
 
   const init = async () => {
     loadingRow();
+    // WebCrypto requires a secure context (HTTPS or localhost) — fail with a clear message, not a vague error.
+    if (!window.crypto || !crypto.subtle) {
+      setRow("r-integrity", "fail", "Secure connection required", "This verifier runs cryptography in your browser, which needs HTTPS. Open this page over https:// and reload.");
+      $("keyId").textContent = "unavailable"; return;
+    }
     // feature-detect Ed25519
     try { await crypto.subtle.generateKey({ name: "Ed25519" }, false, ["sign", "verify"]); } catch { ed25519Supported = false; }
     try {
@@ -235,6 +247,7 @@
       ]);
       sample = s; keyset = k;
       $("keyId").textContent = k.keyId + (k.ephemeral ? " (ephemeral demo key)" : "");
+      const hk = $("honestKeyId"); if (hk) hk.textContent = k.keyId;
       evEl.value = JSON.stringify(s, null, 2);
       await verify();
     } catch (e) {
