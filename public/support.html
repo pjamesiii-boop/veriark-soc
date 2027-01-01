@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Veriark — Support</title>
+<meta name="description" content="How to reach Veriark for help — incidents, questions about your governed SOC, and verifying evidence.">
+<link rel="icon" type="image/png" href="/assets/favicon-64.png">
+<style>
+  :root{--navy:#0b1f3a;--navy2:#12325c;--ink:#1a2230;--muted:#5b6678;--faint:#8a95a6;
+    --line:#e5e9f0;--bg:#f4f6fa;--surface:#fff;--sunken:#f7f9fc;--orange:#e4621f;--red:#b11722;--radius:14px;
+    --mono:ui-monospace,"SF Mono",Menlo,Consolas,monospace;}
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif}
+  a{color:var(--navy2)}
+  .wrap{max-width:780px;margin:0 auto;padding:36px 22px 90px}
+  .skip{position:absolute;left:-9999px}.skip:focus{left:8px;top:8px;background:#fff;padding:8px 12px;border-radius:8px;z-index:10}
+  header{background:linear-gradient(135deg,var(--navy),var(--navy2));color:#fff;border-radius:16px;padding:30px 34px;box-shadow:0 10px 36px rgba(11,31,58,.18)}
+  .brand img{height:30px;width:auto;display:block}
+  header h1{margin:18px 0 6px;font-size:clamp(24px,5vw,32px);letter-spacing:-.01em}
+  header p{margin:0;color:#cdd9ec;font-size:15px;max-width:58ch}
+  .card{background:var(--surface);border:1px solid var(--line);border-radius:var(--radius);padding:22px 26px;margin-top:18px}
+  .card h2{margin:0 0 10px;font-size:13px;letter-spacing:.1em;text-transform:uppercase;color:var(--orange)}
+  .contact{display:flex;flex-wrap:wrap;gap:12px;align-items:center;margin:4px 0 2px}
+  .contact a.email{font-size:18px;font-weight:700;color:var(--navy2);font-family:var(--mono);word-break:break-all}
+  .urgent{background:#fdeceb;border:1px solid #f3c9c6;border-radius:12px;padding:14px 18px;margin-top:4px}
+  .urgent strong{color:var(--red)}
+  ul{margin:8px 0 0;padding-left:20px}li{margin:6px 0}
+  .muted{color:var(--muted);font-size:14px}
+  .footlinks{margin-top:22px;text-align:center;font-size:14px;color:var(--faint)}
+  .footlinks a{margin:0 8px}
+  .skeleton{height:18px;width:60%;background:linear-gradient(90deg,#eef1f6,#f7f9fc,#eef1f6);border-radius:6px}
+</style>
+</head>
+<body>
+<a href="#main" class="skip">Skip to content</a>
+<div class="wrap">
+  <header>
+    <div class="brand"><img src="/assets/veriark-logo-white@2x.png" alt="Veriark"></div>
+    <h1>Support</h1>
+    <p>How to reach us about your governed SOC — an active incident, a question, or verifying the evidence we produce.</p>
+  </header>
+
+  <main id="main">
+    <section class="card" aria-labelledby="c-h">
+      <h2 id="c-h">Contact</h2>
+      <div class="contact" id="contact"><div class="skeleton" aria-hidden="true"></div></div>
+      <p class="muted" id="contactNote"></p>
+    </section>
+
+    <section class="card" aria-labelledby="u-h">
+      <h2 id="u-h">An active security incident?</h2>
+      <div class="urgent">
+        <strong>If you are a Veriark client with an incident in progress,</strong> your engagement lead is your fastest path — they are named in your onboarding and engagement terms. Use the contact above if you don't have it to hand. Include your organization name and "INCIDENT" in the subject.
+      </div>
+    </section>
+
+    <section class="card" aria-labelledby="h-h">
+      <h2 id="h-h">To help us help you, include</h2>
+      <ul>
+        <li>Your organization (and client slug, if you have it).</li>
+        <li>What you're seeing or asking — one clear sentence is enough to start.</li>
+        <li>For an incident: when it started and any affected system or account.</li>
+        <li>For evidence questions: the incident or report reference, or paste it into <a href="/verify">Verify it yourself</a>.</li>
+      </ul>
+    </section>
+
+    <p class="footlinks"><a href="/">Home</a> · <a href="/trust">Trust floor</a> · <a href="/verify">Verify it yourself</a> · <a href="/portal">Client portal</a></p>
+  </main>
+</div>
+
+<script>
+(() => {
+  "use strict";
+  const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  const contact = document.getElementById("contact");
+  const note = document.getElementById("contactNote");
+  // Basic email shape so a misconfigured value never renders as a clickable mailto.
+  const looksLikeEmail = (s) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(s);
+  fetch("/api/support-info").then((r) => r.ok ? r.json() : {}).then((info) => {
+    const email = info && info.email;
+    if (email && looksLikeEmail(email)) {
+      contact.innerHTML = `<a class="email" href="mailto:${esc(email)}?subject=Veriark%20support">${esc(email)}</a>`;
+      note.textContent = "We aim to acknowledge messages within one business day; active incidents are prioritized.";
+    } else {
+      // Honest fallback: an MSSP client always has an assigned engagement lead.
+      contact.innerHTML = `<span><strong>Contact your Veriark engagement lead</strong> — named in your onboarding and engagement terms. They are your first line of support.</span>`;
+      note.textContent = "A direct support address isn't published here yet. If you reached this page without an engagement lead, reply on the channel Veriark used to reach you.";
+    }
+  }).catch(() => {
+    contact.innerHTML = `<span><strong>Contact your Veriark engagement lead</strong> — named in your onboarding and engagement terms.</span>`;
+    note.textContent = "";
+  });
+})();
+</script>
+</body>
+</html>

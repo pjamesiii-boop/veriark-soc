@@ -545,7 +545,7 @@ async function currentAnalyst(req) {
 
 const MIME = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".svg": "image/svg+xml", ".ico": "image/x-icon", ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp" };
 async function serveStatic(res, urlPath) {
-  const rel = urlPath === "/" ? "/index.html" : urlPath === "/portal" ? "/portal.html" : urlPath === "/trust" ? "/trust.html" : urlPath === "/verify" ? "/verify.html" : urlPath;
+  const rel = urlPath === "/" ? "/index.html" : urlPath === "/portal" ? "/portal.html" : urlPath === "/trust" ? "/trust.html" : urlPath === "/verify" ? "/verify.html" : urlPath === "/support" ? "/support.html" : urlPath;
   const file = normalize(join(PUB, rel));
   if (file !== PUB && !file.startsWith(PUB + sep)) return sendJSON(res, 403, { error: "forbidden" }); // trailing-sep guard: a sibling dir can't satisfy the prefix
   try {
@@ -654,6 +654,11 @@ const server = http.createServer(async (req, res) => {
         sampleEvidence = { content: ev.content, hash: ev.hash, signatures: ev.signatures, anchored: ev.anchored, anchorNote: ev.anchorNote, keyId: evidenceSigner.keyId };
       }
       return sendJSON(res, 200, sampleEvidence);
+    }
+    // ---- public: support contact info (config-driven; honest fallback when unset) for /support ----
+    if (req.method === "GET" && p === "/api/support-info") {
+      const email = (process.env.SOC_SUPPORT_EMAIL || "").trim();
+      return sendJSON(res, 200, { email: email || null });
     }
     // ---- public: health check (DB reachable?) — for deploy/load-balancer probes ----
     if (req.method === "GET" && p === "/healthz") {
