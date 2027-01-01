@@ -679,7 +679,7 @@ const server = http.createServer(async (req, res) => {
         });
         ev.signatures = evidenceSigner.sign(ev.hash);
         if (live) {
-          try { await gov.ingestEvents("veriark-soc", "sample-evidence-anchor", [{ type: "veriark.sample.evidence", hash: ev.hash, at: ev.content.generatedAt }]); ev.anchored = true; }
+          try { await gov.ingestEvents("veriark-soc", randomUUID(), [{ event_type: "veriark.sample.evidence", event_payload: { hash: ev.hash, at: ev.content.generatedAt }, idempotency_key: `sample-evidence:${ev.hash}` }]); ev.anchored = true; }
           catch (e) { ev.anchored = false; ev.anchorNote = `anchor unavailable: ${e.message}`; }
         } else {
           ev.anchored = false; ev.anchorNote = "no live ledger connected — integrity is local-only";
