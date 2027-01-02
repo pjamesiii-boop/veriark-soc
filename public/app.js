@@ -1133,6 +1133,16 @@ async function renderTeam() {
   const analysts = d.analysts || [];
   const insts = d.institutions || [];
   const onCallId = d.onCall ? d.onCall.id : null;
+  const invites = d.invites || [];
+  const IV_STATUS = { pending: "⏳ pending", accepted: "✓ accepted", revoked: "✕ revoked", expired: "⌛ expired" };
+  const inviteRow = (v) => `<div class="inviterow">
+    <div><b>${esc(v.displayName || v.username)}</b> <span class="truser">@${esc(v.username)}</span></div>
+    <div><span class="rolechip2">${esc(v.role)}</span></div>
+    <div class="ivstatus is-${esc(v.status)}">${IV_STATUS[v.status] || esc(v.status)}</div>
+    <div class="ivact">${v.status === "pending"
+      ? `<button class="btn revokeInv" data-id="${esc(v.id)}">Revoke</button>`
+      : v.status === "accepted" ? `<span class="muted">joined ${v.acceptedAt ? esc(new Date(v.acceptedAt).toLocaleDateString()) : ""}</span>` : ""}</div>
+  </div>`;
 
   const onCallBanner = `<div class="oncallbar">
     <span class="ocicon">📟</span>
@@ -1164,6 +1174,19 @@ async function renderTeam() {
       ${rows}
     </div>
     <div class="ocpick ocnone"><label><input type="radio" name="oncall" class="ocBox" value=""${onCallId ? "" : " checked"}> no on-call set</label></div>
+
+    <div class="teamhead" style="margin-top:26px"><h3>Invite a new analyst</h3></div>
+    <div class="teamnote">Send a <b>single-use, 7-day link</b>. The new hire opens it and sets their own password — you never handle their secret. The account is created at the role and client scope you choose here, and every step (invite, accept, revoke) is written to the audit log. Use this to bring on a new college-grad hire, then point them at <b>Training → New-hire onboarding</b>.</div>
+    <div class="inviteform">
+      <input id="ivName" class="ivin" placeholder="Full name (e.g. Alex Kim)" autocomplete="off">
+      <input id="ivUser" class="ivin" placeholder="username (lowercase)" autocomplete="off">
+      <select id="ivRole" class="roleSel">${ROLE_OPTS.map((r) => `<option value="${r}"${r === "junior" ? " selected" : ""}>${r}</option>`).join("")}</select>
+      <button class="btn primary" id="ivCreate">Create invite link</button>
+    </div>
+    <div class="ivscopes"><span class="ivscopelabel">Client scope (optional — none checked = all clients):</span> ${insts.length ? insts.map((i) => `<label class="scopechk"><input type="checkbox" class="ivScope" value="${esc(i.slug)}"> ${esc(i.name)}</label>`).join("") : '<span class="muted">no clients yet</span>'}</div>
+    <div id="ivResult"></div>
+    ${invites.length ? `<div class="teamhead" style="margin-top:22px"><h3>Invitations</h3></div>
+      <div class="invitelist"><div class="inviterow invitehdr"><div>Invitee</div><div>Role</div><div>Status</div><div></div></div>${invites.map(inviteRow).join("")}</div>` : ""}
   </div>`;
 
   // role change
@@ -1187,6 +1210,32 @@ async function renderTeam() {
   for (const o of el.querySelectorAll(".ocBox")) o.onchange = async () => {
     const r = await api("POST", "/api/on-call", { analystId: o.value || null });
     if (r.body.error) { showError(r.body.error); return renderTeam(); }
+    renderTeam();
+  };
+  // invite: create a single-use link (shown once), revoke a pending invite
+  const ivBtn = el.querySelector("#ivCreate");
+  if (ivBtn) ivBtn.onclick = async () => {
+    const displayName = el.querySelector("#ivName").value.trim();
+    const username = el.querySelector("#ivUser").value.trim().toLowerCase();
+    const role = el.querySelector("#ivRole").value;
+    const slugs = [...el.querySelectorAll(".ivScope")].filter((x) => x.checked).map((x) => x.value);
+    if (!displayName || !username) { showError("Enter a full name and a username for the invite."); return; }
+    ivBtn.disabled = true; ivBtn.textContent = "Creating…";
+    const r = await api("POST", "/api/invites", { username, displayName, role, slugs });
+    ivBtn.disabled = false; ivBtn.textContent = "Create invite link";
+    if (r.status >= 400) { showError((r.body && r.body.error) || `error ${r.status}`); return; }
+    el.querySelector("#ivResult").innerHTML = `<div class="secret">
+      <span class="slabel">Invite link — copy it now, it is shown only once</span>
+      <div class="sval"><code id="ivLink">${esc(r.body.link)}</code><button class="btn copybtn" id="ivCopy">Copy</button></div>
+      <span class="warn">Single-use · expires ${esc(new Date(r.body.invite.expiresAt).toLocaleString())}. Send it to ${esc(username)}; they set their own password to join as ${esc(role)}. It will appear under Invitations next time you open Team.</span>
+    </div>`;
+    wireCopy("ivCopy", r.body.link);
+    el.querySelector("#ivName").value = ""; el.querySelector("#ivUser").value = "";
+  };
+  for (const rb of el.querySelectorAll(".revokeInv")) rb.onclick = async () => {
+    rb.disabled = true;
+    const r = await api("POST", `/api/invites/${rb.dataset.id}/revoke`, {});
+    if (r.status >= 400) { showError((r.body && r.body.error) || "could not revoke"); rb.disabled = false; return; }
     renderTeam();
   };
 }

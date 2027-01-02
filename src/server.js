@@ -87,6 +87,7 @@ const intel = process.env.SOC_INTEL_PROVIDER === "procured" ? new ProcuredIntelP
 const notifier = new Notifier();
 const operatorWebhook = process.env.SOC_OPERATOR_ALERT_WEBHOOK || "";       // Veriark team channel (ntfy/Slack/custom)
 const publicUrl = (process.env.SOC_PUBLIC_URL || "").replace(/\/+$/, "");    // for actionable links in alerts
+const INVITE_TTL_MS = 7 * 24 * 60 * 60 * 1000;                              // analyst invites expire in 7 days
 const alertLink = (channel) => publicUrl ? (channel === "client" ? `${publicUrl}/portal.html` : `${publicUrl}/app`) : null;  // operator → console (/app after the front-door swap)
 
 // fireAlerts sends one trigger's alerts for an incident across the operator channel (always, if
@@ -583,7 +584,7 @@ async function serveStatic(res, urlPath) {
   // Front door = marketing. The operator console now lives at /app (was /). home.html already routes
   // "Analyst sign-in" → /app; the console is self-contained (overlay login, absolute assets), so it is
   // unaffected by the path move.
-  const rel = urlPath === "/" ? "/home.html" : urlPath === "/home" ? "/home.html" : urlPath === "/app" ? "/index.html" : urlPath === "/app/training" ? "/training-analyst.html" : urlPath === "/portal" ? "/portal.html" : urlPath === "/training" ? "/training.html" : urlPath === "/trust" ? "/trust.html" : urlPath === "/verify" ? "/verify.html" : urlPath === "/support" ? "/support.html" : urlPath;
+  const rel = urlPath === "/" ? "/home.html" : urlPath === "/home" ? "/home.html" : urlPath === "/app" ? "/index.html" : urlPath === "/app/training" ? "/training-analyst.html" : urlPath === "/portal" ? "/portal.html" : urlPath === "/training" ? "/training.html" : urlPath.startsWith("/invite/") ? "/invite.html" : urlPath === "/trust" ? "/trust.html" : urlPath === "/verify" ? "/verify.html" : urlPath === "/support" ? "/support.html" : urlPath;
   const file = normalize(join(PUB, rel));
   if (file !== PUB && !file.startsWith(PUB + sep)) return sendJSON(res, 403, { error: "forbidden" }); // trailing-sep guard: a sibling dir can't satisfy the prefix
   try {
@@ -745,6 +746,35 @@ const server = http.createServer(async (req, res) => {
     if (req.method === "GET" && p === "/api/auth/me") {
       const a = await currentAnalyst(req);
       return sendJSON(res, 200, { analyst: a ? publicAnalyst(a) : null });
+    }
+
+    // ---- PUBLIC analyst-invite redemption (gated solely by the unguessable single-use token) ----
+    // Look up a pending, unexpired invite so the redemption page can show who/what is being accepted.
+    // Never leaks which failure (expired vs unknown) — a bad token is just { valid:false }.
+    let iv = p.match(/^\/api\/invite\/([A-Za-z0-9]{16,128})$/);
+    if (req.method === "GET" && iv) {
+      const inv = await store.getValidInviteByTokenHash(sessionTokenHash(iv[1]));
+      if (!inv) return sendJSON(res, 200, { valid: false });
+      return sendJSON(res, 200, { valid: true, username: inv.username, displayName: inv.display_name, role: inv.role });
+    }
+    // Redeem: the invitee sets their OWN password; the account is created at the invited role + scope,
+    // atomically and single-use. Same-origin guard (defense-in-depth atop the secret token).
+    iv = p.match(/^\/api\/invite\/([A-Za-z0-9]{16,128})\/accept$/);
+    if (req.method === "POST" && iv) {
+      const origin = req.headers.origin;
+      if (origin && origin !== expectedOrigin(req)) return sendJSON(res, 403, { error: "cross-origin request refused" });
+      const b = await body(req);
+      const password = String(b.password ?? "");
+      if (password.length < 12) return sendJSON(res, 400, { error: "choose a password of at least 12 characters" });
+      if (password.length > MAX_PASSWORD_LEN) return sendJSON(res, 400, { error: "password is too long" });
+      const { salt, hash } = await hashPassword(password);
+      const r = await store.acceptAnalystInvite({ tokenHash: sessionTokenHash(iv[1]), passwordHash: hash, passwordSalt: salt });
+      if (!r.ok) {
+        const msg = r.reason === "username_taken" ? "this invite can no longer be used (the username now exists)" : "this invitation is invalid, already used, or expired";
+        return sendJSON(res, 410, { error: msg });
+      }
+      await store.logAccess({ actorKind: "analyst", actor: r.analyst.username, action: "analyst_invite_accepted", detail: `joined as ${r.analyst.role}, invited by ${r.invitedBy}` }).catch(() => {});
+      return sendJSON(res, 201, { ok: true, username: r.analyst.username, role: r.analyst.role });
     }
 
     // ---- machine auth: alert intake webhook (a source, not a logged-in analyst) ----
@@ -1145,7 +1175,37 @@ const server = http.createServer(async (req, res) => {
         analysts: await store.listAnalystsWithScopes(),
         institutions: (await store.listInstitutions()).map((i) => ({ slug: i.slug, name: i.name })),
         onCall: onCall ? { id: onCall.id, username: onCall.username, displayName: onCall.display_name } : null,
+        invites: (await store.listAnalystInvites()).map((v) => ({ id: v.id, username: v.username, displayName: v.display_name, role: v.role, status: v.effectiveStatus, invitedBy: v.invited_by, expiresAt: v.expires_at, createdAt: v.created_at, acceptedAt: v.accepted_at })),
       });
+    }
+    // Invite a new analyst (lead-only). Generates a SINGLE-USE, EXPIRING invite; returns the link ONCE
+    // (the token's hash is stored, never the token). The invitee sets their own password to create the account.
+    if (req.method === "POST" && p === "/api/invites") {
+      if (analyst.role !== "lead") return sendJSON(res, 403, { error: "only a lead can invite analysts" });
+      const b = await body(req);
+      const username = String(b.username ?? "").trim().toLowerCase().slice(0, 64);
+      const displayName = String(b.displayName ?? "").trim().slice(0, 128);
+      const role = String(b.role ?? "");
+      const slugs = Array.isArray(b.slugs) ? b.slugs.map((s) => String(s).slice(0, 128)) : [];
+      if (!/^[a-z0-9._-]{3,64}$/.test(username)) return sendJSON(res, 400, { error: "username must be 3–64 chars: lowercase letters, digits, dot, underscore, hyphen" });
+      if (!displayName) return sendJSON(res, 400, { error: "a display name is required" });
+      if (!["viewer", "junior", "senior", "lead"].includes(role)) return sendJSON(res, 400, { error: "role must be viewer, junior, senior, or lead" });
+      if (await store.getAnalystByUsername(username)) return sendJSON(res, 409, { error: `an analyst named "${username}" already exists` });
+      const { token, hash } = newSessionToken();
+      const expiresAt = new Date(Date.now() + INVITE_TTL_MS);
+      const inv = await store.createAnalystInvite({ tokenHash: hash, username, displayName, role, scopeSlugs: slugs, invitedBy: analyst.username, expiresAt });
+      await store.logAccess({ actorKind: "analyst", actor: analyst.username, action: "analyst_invite_created", detail: `invited ${username} as ${role}${slugs.length ? ` · scope ${slugs.join(", ")}` : ""}` }).catch(() => {});
+      const link = `${publicUrl || expectedOrigin(req)}/invite/${token}`;
+      return sendJSON(res, 201, { invite: { id: inv.id, username, role, expiresAt }, link });
+    }
+    // Revoke a pending invite (lead-only).
+    m = p.match(/^\/api\/invites\/([^/]+)\/revoke$/);
+    if (req.method === "POST" && m) {
+      if (analyst.role !== "lead") return sendJSON(res, 403, { error: "only a lead can revoke invites" });
+      const r = await store.revokeAnalystInvite(m[1]);
+      if (!r) return sendJSON(res, 409, { error: "invite is not pending (already accepted, revoked, or unknown)" });
+      await store.logAccess({ actorKind: "analyst", actor: analyst.username, action: "analyst_invite_revoked", detail: `invite ${m[1]}` }).catch(() => {});
+      return sendJSON(res, 200, { ok: true });
     }
     // Set an analyst's client scope (lead-only). Body: { slugs: [...] }; [] = unscoped (all clients).
     m = p.match(/^\/api\/analysts\/([^/]+)\/scopes$/);

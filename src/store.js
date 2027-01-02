@@ -911,6 +911,63 @@ export class IncidentStore {
     });
   }
 
+  // ---- Analyst invitations (migration 021) ----
+  async createAnalystInvite({ tokenHash, username, displayName, role, scopeSlugs, invitedBy, expiresAt }) {
+    return (await this.db.query(
+      `INSERT INTO analyst_invites (token_hash, username, display_name, role, scope_slugs, invited_by, expires_at)
+       VALUES ($1,$2,$3,$4,$5,$6,$7)
+       RETURNING id, username, display_name, role, scope_slugs, status, expires_at, created_at`,
+      [tokenHash, username, displayName, role, scopeSlugs || [], invitedBy, expiresAt])).rows[0];
+  }
+  // Recent invites (newest first) with a computed effective status (a pending invite past expiry → expired).
+  async listAnalystInvites({ limit = 50 } = {}) {
+    const n = Math.min(Math.max(Number(limit) || 50, 1), 200);
+    const rows = (await this.db.query(
+      `SELECT id, username, display_name, role, scope_slugs, invited_by, status, expires_at, created_at, accepted_at
+         FROM analyst_invites ORDER BY created_at DESC LIMIT $1`, [n])).rows;
+    const now = Date.now();
+    return rows.map((r) => ({ ...r, effectiveStatus: r.status === "pending" && new Date(r.expires_at).getTime() < now ? "expired" : r.status }));
+  }
+  async revokeAnalystInvite(id) {
+    return (await this.db.query(
+      "UPDATE analyst_invites SET status='revoked' WHERE id=$1 AND status='pending' RETURNING id", [id])).rows[0] || null;
+  }
+  // Public redemption-page lookup — returns only a still-valid (pending + unexpired) invite; null otherwise
+  // (the caller returns a generic "invalid" so it never leaks whether a token existed but expired vs never was).
+  async getValidInviteByTokenHash(tokenHash) {
+    return (await this.db.query(
+      "SELECT username, display_name, role FROM analyst_invites WHERE token_hash=$1 AND status='pending' AND expires_at > now()",
+      [tokenHash])).rows[0] || null;
+  }
+  // Atomically redeem an invite: lock + validate (pending + unexpired), STRICT-create the analyst at the
+  // invited role (never overwrite an existing username), apply scopes, mark accepted. Single-use — a
+  // concurrent second accept sees status≠pending and aborts with { ok:false }.
+  async acceptAnalystInvite({ tokenHash, passwordHash, passwordSalt }) {
+    return this.db.withTx(async (c) => {
+      const inv = (await c.query("SELECT * FROM analyst_invites WHERE token_hash=$1 FOR UPDATE", [tokenHash])).rows[0];
+      if (!inv) return { ok: false, reason: "not_found" };
+      if (inv.status !== "pending") return { ok: false, reason: "already_used" };
+      if (new Date(inv.expires_at).getTime() < Date.now()) return { ok: false, reason: "expired" };
+      if ((await c.query("SELECT 1 FROM analysts WHERE username=$1", [inv.username])).rows[0]) return { ok: false, reason: "username_taken" };
+      let analyst;
+      try {
+        analyst = (await c.query(
+          `INSERT INTO analysts (username, display_name, password_hash, password_salt, role)
+           VALUES ($1,$2,$3,$4,$5) RETURNING id, username, display_name, role`,
+          [inv.username, inv.display_name, passwordHash, passwordSalt, inv.role])).rows[0];
+      } catch (e) {
+        if (e.code === "23505") return { ok: false, reason: "username_taken" }; // lost a create race; tx rolls back
+        throw e;
+      }
+      for (const slug of [...new Set(inv.scope_slugs || [])]) {
+        const si = (await c.query("SELECT id FROM institutions WHERE slug=$1", [slug])).rows[0];
+        if (si) await c.query("INSERT INTO analyst_scopes (analyst_id, institution_id) VALUES ($1,$2) ON CONFLICT DO NOTHING", [analyst.id, si.id]);
+      }
+      await c.query("UPDATE analyst_invites SET status='accepted', accepted_at=now(), accepted_analyst_id=$2 WHERE id=$1", [inv.id, analyst.id]);
+      return { ok: true, analyst, invitedBy: inv.invited_by };
+    });
+  }
+
   // Analysts + their role + scope slugs, for the Team admin view.
   async listAnalystsWithScopes() {
     const rows = (await this.db.query("SELECT id, username, display_name, role FROM analysts ORDER BY role DESC, username")).rows;
