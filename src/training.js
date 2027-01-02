@@ -591,7 +591,7 @@ export const gradStudentModule = {
       title: "The human gate, the ladder, and where you start",
       objective: "See how approval authority works and where you fit as a new analyst.",
       blocks: [
-        { p: "Governance decides whether an action is PERMITTED; a human decides whether it SHOULD run. Keeping a qualified human in the loop on consequential actions is both our core safety control and, under rules like the EU AI Act (Article 14), a legal requirement for high-impact automated systems." },
+        { p: "Governance decides whether an action is PERMITTED; a human decides whether it SHOULD run. Keeping a qualified human in the loop on consequential actions is both our core safety control and, under rules like the EU AI Act (Article 14), a legal requirement for high-risk AI systems as that Act defines them." },
         { p: "Authority is tiered by an earned-autonomy ladder — viewer, junior, senior, lead. More severe or irreversible actions require a more senior approver, and the system enforces it: you cannot approve above your rung. As a new hire you'll start low (often viewer or junior), read and learn, and earn autonomy as you demonstrate judgment. That's by design, not a lack of trust." },
         { term: "Separation of duties", def: "the person who approves an action is not the one who QA-signs it. Veriark enforces approver ≠ QA — a control your clients' auditors specifically look for, because it resists both honest mistakes and insider abuse." },
         { callout: "The human gate only means something if it's consequential — if the approver could genuinely say no and it would stop. A rubber-stamp is theater, not oversight. Take your approvals seriously when you earn them.", tone: "key" },
@@ -738,7 +738,7 @@ export const gradStudentModule = {
       title: "Audit, immutability, and being precise about proof",
       objective: "Know what Veriark's audit trail proves — and what it does not — so you describe it correctly.",
       blocks: [
-        { p: "Every consequential action at Veriark is logged and hash-chained, and the chain head is sealed to Raptor's independent ledger. Append-only tables (case notes, AI investigations, the audit log, and your own training completions) are tamper-evident by recompute and tamper-proof at the database level — the app can insert but never edit or delete them." },
+        { p: "Every consequential action at Veriark is logged and hash-chained, and the chain head is sealed to Raptor's independent ledger. Append-only tables (case notes, AI investigations, the audit log, and your own training completions) are tamper-evident by recompute and, in production, tamper-proof at the database level — the app role can insert but never edit or delete them." },
         { p: "Now the precise limit you must state correctly to clients: a hash chain proves that the entries which ARE recorded have not been altered. It does NOT prove that no entry was ever omitted — if an action was simply never logged, there's no gap to detect. Claim the first; never claim the second. This precision is exactly what makes an auditor trust us." },
         { callout: "Being exact about what a control does and doesn't prove isn't a weakness to hide — it's why a regulator, an auditor, or a court can rely on us. Vagueness and overstatement are how competitors lose credibility.", tone: "key" },
       ],

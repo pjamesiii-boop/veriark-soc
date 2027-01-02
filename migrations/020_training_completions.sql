@@ -17,7 +17,7 @@ CREATE TABLE IF NOT EXISTS training_completions (
   id             uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   analyst_id     uuid NOT NULL REFERENCES analysts(id) ON DELETE CASCADE,
   actor_username text NOT NULL,                      -- denormalized so evidence stays readable across role changes
-  module_id      text NOT NULL,                      -- 'analyst' | 'customer'
+  module_id      text NOT NULL,                      -- 'analyst' | 'customer' | 'grad'
   module_version integer NOT NULL,                   -- a content-version bump requires re-completion
   completed_at   timestamptz NOT NULL DEFAULT now(),
   UNIQUE (analyst_id, module_id, module_version)      -- one record per analyst per module-version (first completion wins)
