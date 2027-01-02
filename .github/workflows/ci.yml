@@ -1,0 +1,94 @@
+name: CI
+
+# Verification Gauntlet Area 4 + 16 mechanization: the 158-test real-Postgres suite
+# and the uniformity scan now run on every push/PR to the default branch, so a
+# governance-spine regression can no longer reach prod unchallenged (prior state:
+# tests ran only manually against a live DB).
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+    branches: [master]
+
+# One run per ref; cancel a superseded run so pushes don't queue up.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: postgres
+        ports:
+          - 5432:5432
+        # Wait until Postgres is accepting connections before the job's steps run.
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
+    env:
+      PGHOST: localhost
+      PGPORT: "5432"
+      PGUSER: postgres
+      PGPASSWORD: postgres
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Use Node.js 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: npm
+
+      - name: Install dependencies (locked)
+        run: npm ci
+
+      - name: Uniformity scan (Area 16 — zero reachable TODO/stub)
+        run: npm run uniformity
+
+      - name: Create per-file test databases
+        # Each test file owns its own database (structural isolation — see test/*.js
+        # CONN lines). Create every one the suite expects on the service container.
+        run: |
+          DBS="veriark_soc_test veriark_soc_test2 veriark_soc_test3 veriark_soc_test4 \
+               veriark_soc_test5 veriark_soc_test6 veriark_soc_test7 veriark_soc_test8 \
+               veriark_soc_test9 veriark_soc_test10 veriark_soc_test11 veriark_soc_test12 \
+               veriark_soc_test13 veriark_soc_test14 veriark_soc_test15 \
+               veriark_soc_test_training veriark_soc_test_invites"
+          for db in $DBS; do
+            psql -h localhost -U postgres -d postgres -v ON_ERROR_STOP=1 -c "CREATE DATABASE $db;"
+          done
+
+      - name: Run the test suite (158 tests, real Postgres)
+        # Point each test's VERIARK_SOC_TEST_DB* var at its database over TCP (the
+        # postgres:///name defaults assume local socket/peer auth, absent in CI).
+        env:
+          VERIARK_SOC_TEST_DB: postgresql://postgres:postgres@localhost:5432/veriark_soc_test
+          VERIARK_SOC_TEST_DB2: postgresql://postgres:postgres@localhost:5432/veriark_soc_test2
+          VERIARK_SOC_TEST_DB3: postgresql://postgres:postgres@localhost:5432/veriark_soc_test3
+          VERIARK_SOC_TEST_DB4: postgresql://postgres:postgres@localhost:5432/veriark_soc_test4
+          VERIARK_SOC_TEST_DB5: postgresql://postgres:postgres@localhost:5432/veriark_soc_test5
+          VERIARK_SOC_TEST_DB6: postgresql://postgres:postgres@localhost:5432/veriark_soc_test6
+          VERIARK_SOC_TEST_DB7: postgresql://postgres:postgres@localhost:5432/veriark_soc_test7
+          VERIARK_SOC_TEST_DB8: postgresql://postgres:postgres@localhost:5432/veriark_soc_test8
+          VERIARK_SOC_TEST_DB9: postgresql://postgres:postgres@localhost:5432/veriark_soc_test9
+          VERIARK_SOC_TEST_DB10: postgresql://postgres:postgres@localhost:5432/veriark_soc_test10
+          VERIARK_SOC_TEST_DB11: postgresql://postgres:postgres@localhost:5432/veriark_soc_test11
+          VERIARK_SOC_TEST_DB12: postgresql://postgres:postgres@localhost:5432/veriark_soc_test12
+          VERIARK_SOC_TEST_DB13: postgresql://postgres:postgres@localhost:5432/veriark_soc_test13
+          VERIARK_SOC_TEST_DB14: postgresql://postgres:postgres@localhost:5432/veriark_soc_test14
+          VERIARK_SOC_TEST_DB15: postgresql://postgres:postgres@localhost:5432/veriark_soc_test15
+          VERIARK_SOC_TEST_DB_TRAINING: postgresql://postgres:postgres@localhost:5432/veriark_soc_test_training
+          VERIARK_SOC_TEST_DB_INVITES: postgresql://postgres:postgres@localhost:5432/veriark_soc_test_invites
+        run: npm test

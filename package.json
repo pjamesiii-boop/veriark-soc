@@ -13,6 +13,7 @@
     "create-client": "node bin/create-client.js",
     "serve": "node src/server.js",
     "demo": "node bin/demo.js",
+    "uniformity": "node scripts/uniformity-scan.mjs",
     "verify": "node --test",
     "test": "node --test"
   },

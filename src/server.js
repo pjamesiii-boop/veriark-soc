@@ -1806,3 +1806,38 @@ server.listen(PORT, HOST, () => {
       .catch((e) => console.warn(`⟦ Raptor ⟧ WARNING: RAPTOR_API_KEY set but authorize failed — incidents fail closed until fixed: ${e.message}`));
   }
 });
+
+// Graceful shutdown (Gauntlet Area 9 finding — previously absent). On Railway's
+// SIGTERM at every redeploy we now: stop the sweep timers, stop accepting new
+// connections while letting in-flight requests finish, drain the pg pool, then exit.
+// A hard timeout forces exit if a connection won't drain, so a hung request can't
+// block the deploy. Idempotent via the shuttingDown guard (SIGTERM then SIGINT).
+let shuttingDown = false;
+const forceMs = Number(process.env.SOC_SHUTDOWN_TIMEOUT_MS || 10_000);
+async function shutdown(signal) {
+  if (shuttingDown) return;
+  shuttingDown = true;
+  console.log(`\n⟦ shutdown ⟧ ${signal} received — draining (stop timers → close server → drain pool)…`);
+  const force = setTimeout(() => {
+    console.warn(`⟦ shutdown ⟧ drain exceeded ${forceMs}ms — forcing exit`);
+    process.exit(1);
+  }, forceMs);
+  force.unref();
+  clearInterval(reaper);
+  clearInterval(purger);
+  clearInterval(slaSweeper);
+  clearInterval(auditAnchorer);
+  clearInterval(reportSweeper);
+  try {
+    await new Promise((resolve) => server.close(resolve)); // wait for in-flight to finish
+    server.closeIdleConnections?.();                       // drop idle keep-alive sockets promptly
+    await db.close();                                      // drain the pg pool
+    console.log("⟦ shutdown ⟧ clean — server closed, pool drained. Exiting.");
+    process.exit(0);
+  } catch (e) {
+    console.warn(`⟦ shutdown ⟧ error during drain: ${e.message} — exiting`);
+    process.exit(1);
+  }
+}
+process.on("SIGTERM", () => shutdown("SIGTERM"));
+process.on("SIGINT", () => shutdown("SIGINT"));

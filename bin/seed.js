@@ -4,6 +4,17 @@ import { Db } from "../src/db.js";
 import { IncidentStore } from "../src/store.js";
 import { hashPassword } from "../src/auth.js";
 
+// PRODUCTION GUARD — refuse to seed a production database. This script writes demo
+// tenants + demo operators sharing one well-known password; running it against prod
+// would inject known credentials. Previously this was prevented by documentation
+// only (PRODUCTION.md); now it is enforced in code (Gauntlet Area 9 finding).
+if ((process.env.NODE_ENV || "").toLowerCase() === "production") {
+  console.error("Refusing to seed: NODE_ENV=production.");
+  console.error("This script injects demo tenants and demo operators that share a well-known password — it must never touch a production database.");
+  console.error("To provision a real production operator, use: npm run create-operator (see PRODUCTION.md).");
+  process.exit(1);
+}
+
 const DEMO_PASSWORD = "veriark-demo"; // LOCAL DEMO ONLY — printed below; never a real credential
 
 const INSTITUTIONS = [
