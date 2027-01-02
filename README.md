@@ -37,7 +37,8 @@ RAPTOR_BASE_URL=https://raptor.harpyits.com RAPTOR_API_KEY=rpt_… node bin/demo
 
 ## Stack & conventions (matches the Veriark/HITS standard)
 
-- **Node ≥20, ESM, zero runtime dependencies**, `node:test` — same shape as numen/Estalon/Gripp.
+- **Node ≥24.6, ESM, one runtime dependency (`pg`)**, `node:test` — same shape as numen/Estalon/Gripp.
+  (Node ≥24.6 / OpenSSL ≥3.5 is required for native ML-DSA-65; see the crypto note below.)
 - **Sensors are vendor-neutral** (`src/sensor.js`): Veriark procures/OEMs whatever EDR/SASE/firewall
   a client runs. `MockSensor` for demo/test; `ProcuredSensor` is the inert placeholder a real
   connector fills — no vendor is assumed.
@@ -45,9 +46,13 @@ RAPTOR_BASE_URL=https://raptor.harpyits.com RAPTOR_API_KEY=rpt_… node bin/demo
 ## Honest crypto note
 
 The evidence package's SHA-256 is an **integrity** digest (FIPS 180-4) — on its own, recomputable.
-Its tamper-**evidence** comes from that digest being chained into Raptor's append-only, hash-chained
-ledger (`evidence_emitted`). The `anchored` field reports whether that succeeded; verify anchoring
-against Raptor, not the local flag. (A future hardening is an Ed25519 signature, RFC 8032.)
+Its tamper-**evidence** comes from two independent layers: (1) the digest is **hybrid-signed** —
+classical **Ed25519** (RFC 8032) + post-quantum **ML-DSA-65** (NIST FIPS 204) — by the crypto-agility
+layer (`src/crypto.js`); public keys are served at `/api/evidence-keys` (+ `/.well-known/`) so anyone
+verifies **offline**, and the public `/verify` page recomputes the hash and checks the Ed25519 signature
+in the visitor's own browser. (2) The digest is chained into Raptor's append-only, hash-chained ledger
+(`evidence_emitted`). The `anchored` field reports whether that ledger anchor succeeded; verify anchoring
+against Raptor, not the local flag.
 
 ## Layout
 

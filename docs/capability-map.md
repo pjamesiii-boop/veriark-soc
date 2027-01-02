@@ -21,7 +21,7 @@ this map updated. Status is graded from **real code**, re-verified each time it 
 **Status legend.** ✅ BUILT (prod-wired, verified) · 🟡 PARTIAL (works, gaps named) ·
 ⛔ ABSENT (not built) · 🧪 BUILT* (logic real, runs in stub/mock until a real connector/key is wired).
 
-_Last graded: 2026-12-30, at commit after per-engagement SLA windows (`7278685`)._
+_Last graded: 2027-01-01, at the unified "Security Program" client surface + cross-product proof ledger (`c8ba92f`). Frontier rows E3/E4/E5 shipped 2026-12-31._
 
 ---
 
@@ -66,7 +66,7 @@ _Last graded: 2026-12-30, at commit after per-engagement SLA windows (`7278685`)
 
 | # | Capability | Status | Evidence / gap |
 |---|---|---|---|
-| D1 | Client portal (scoped incidents + redacted reports) | ✅ | `portal.html/js`, `/api/portal/*`, RLS-scoped |
+| D1 | Client portal — unified "Security Program" surface (scoped incidents + redacted reports) | ✅ | `portal.html/js`, `/api/portal/*`, RLS-scoped. **Unified program view (2027-01-01):** one "Your security program" surface across three lanes — **Detect** (Veriark SOC, live real data) · **Fix** (Estalon) · **Comply** (Entente) — over a single cross-product **proof ledger** keyed to a normalized proof-record contract (`GET /api/portal/program`: `{product,kind,ref,title,at,hash,anchored,verifyUrl}`). SOC lane is live with real verifiable artifacts (anchored posture reports + resolved-incident evidence, each with hash + Verify link); Estalon/Entente are honest "Connecting" seams (separate Raptor-governed repos, no shared client identity yet — they populate the SAME ledger once client-tagged proof lands). Totals foot under row-drop (`views.length`); unreadable rows surfaced honestly; independently adversarially reviewed (2 passes) + folded; deployed + browser-verified |
 | D2 | Per-incident verifiable report (recomputable hash) | ✅ | `report.js`, `/report(.html)` |
 | D3 | Data governance: DPA terms, retention enforcement, access log | ✅ | migration 006, engagement, purge |
 | D4 | Published trust floor (guarantees, gates, what we will NOT do) | ✅ | `trust-floor.js`, `trust.html` |

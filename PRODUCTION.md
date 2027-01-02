@@ -1,7 +1,9 @@
 # Veriark SOC — Production Wiring
 
-The app is built, independently reviewed, and locally verified (6 phases, 46 tests). This is the runbook
-to take it live — and the explicit list of inputs that are the founder's to provide.
+The app is built, independently reviewed, gauntlet-passed (149 tests), and **deployed live** to production
+(`veriarkhq.com`, governing via the production Raptor tenant, RLS active, stable signing key
+`fffb3324312d8b90`). This runbook documents the live wiring and the inputs that remain the founder's to
+provide (a real EDR/response connector; CSA licensing).
 
 ## Architecture
 - Node server (this repo) + its **own** Postgres DB (incidents · operators · clients · governance).
@@ -39,7 +41,11 @@ to take it live — and the explicit list of inputs that are the founder's to pr
 5. Verify: `GET /healthz` → 200; boot log shows `⟦ Raptor ⟧ live governance reachable ✓`; run a real
    ingest → approve → report flow against the live tenant and confirm the evidence anchors in Raptor.
 
-**Not deployed yet. No production governance, EDR, or client data is wired — all gated on the above.**
+**DEPLOYED (2027-01-01):** live at `veriarkhq.com`, governing via the production Raptor tenant with RLS
+active and a stable signing key (`fffb3324312d8b90`) — founder-gated inputs #1 (Raptor tenant) and #3
+(deploy target) are **resolved**. Still gated: a **real EDR/response connector** (#2 — the vendor-neutral
+sensor seam is inert until a client's tool is wired) and **CSA licensing** (#4). No external client data
+yet (dogfooded across the founder's products).
 
 ## Backup, restore & disaster recovery (gauntlet Area-12 fold)
 
