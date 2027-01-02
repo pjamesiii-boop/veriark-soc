@@ -91,4 +91,24 @@ jobs:
           VERIARK_SOC_TEST_DB15: postgresql://postgres:postgres@localhost:5432/veriark_soc_test15
           VERIARK_SOC_TEST_DB_TRAINING: postgresql://postgres:postgres@localhost:5432/veriark_soc_test_training
           VERIARK_SOC_TEST_DB_INVITES: postgresql://postgres:postgres@localhost:5432/veriark_soc_test_invites
-        run: npm test
+        # TEST-COUNT FLOOR (guards against silent coverage erosion). node --test exits
+        # non-zero on any failure — but a DELETED test leaves the suite green while
+        # shrinking coverage. So we also assert the passing count never drops below a
+        # ratchet floor. Raise TEST_FLOOR when the suite legitimately grows; never lower
+        # it to make a red build pass. pipefail makes a test failure fail the step even
+        # through the tee (proven: a red suite exits non-zero and aborts before the floor
+        # check, so the floor can never mask a failure). Known limit: this guards the net
+        # passing COUNT, not coverage identity — a delete-plus-pad, or deleting one file
+        # while others keep the total >= floor, is not caught. It catches net shrinkage.
+        run: |
+          set -o pipefail
+          TEST_FLOOR=153
+          node --test --test-reporter=tap | tee test-results.tap
+          PASS=$(grep -E '^# pass [0-9]+' test-results.tap | awk '{print $3}')
+          echo "→ passing tests: ${PASS:-unknown} (floor ${TEST_FLOOR})"
+          if [ -z "$PASS" ]; then
+            echo "::error::could not parse the passing-test count from TAP output"; exit 1
+          fi
+          if [ "$PASS" -lt "$TEST_FLOOR" ]; then
+            echo "::error::passing tests ($PASS) below floor ($TEST_FLOOR) — tests may have been deleted; restore them or justify lowering the floor"; exit 1
+          fi
