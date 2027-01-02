@@ -1,6 +1,6 @@
 name: CI
 
-# Verification Gauntlet Area 4 + 16 mechanization: the 158-test real-Postgres suite
+# Verification Gauntlet Area 4 + 16 mechanization: the real-Postgres test suite
 # and the uniformity scan now run on every push/PR to the default branch, so a
 # governance-spine regression can no longer reach prod unchallenged (prior state:
 # tests ran only manually against a live DB).
@@ -70,7 +70,7 @@ jobs:
             psql -h localhost -U postgres -d postgres -v ON_ERROR_STOP=1 -c "CREATE DATABASE $db;"
           done
 
-      - name: Run the test suite (158 tests, real Postgres)
+      - name: Run the test suite (real Postgres)
         # Point each test's VERIARK_SOC_TEST_DB* var at its database over TCP (the
         # postgres:///name defaults assume local socket/peer auth, absent in CI).
         env:

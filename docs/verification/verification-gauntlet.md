@@ -27,7 +27,7 @@
 | 1 | Requirements & Spec Conformance | PASS | 0 | 0 | 1 | 1 | at | Every ✅ capability-map row Met + reachable; D6 🟡 honest; E6 ⛔ correct |
 | 2 | Architecture | PASS | 0 | 0 | 0 | 2 | n/a | All governed-spine invariants held under direct bypass attempts |
 | 3 | Security | PASS | 0 | 0 | 0 | 4 | at | Tenant isolation holds every route; git-history scan clean; CSP/HSTS new |
-| 4 | Automated Tests | PASS | 0 | 1 | 0 | 1 | n/a | 158 real-Postgres tests incl. new security paths; **no CI = top systemic gap** |
+| 4 | Automated Tests | PASS | 0 | 1 | 0 | 1 | n/a | 153 real-Postgres tests incl. new security paths; **no CI = top systemic gap** |
 | 5 | UI/UX | PASS (strong) | 0 | 0 | 1 | 2 | at | Honest framing load-bearing; gasps shown not narrated |
 | 6 | E2E Workflows / Journeys | PASS | 0 | 0 | 0 | 1 | at | Every stuck/broken state recovers to an honestly-labelled state |
 | 7 | Data Integrity | PASS | 0 | 0 | 0 | 1 | n/a | Anchor-or-refuse holds; recompute correct; prior access_log MED closed |
@@ -67,8 +67,8 @@ Tenant isolation holds on every route including all new surfaces; every query pa
 - **LOW** error-sanitization (`server.js:1732` returns `e.message` on the catch-all 500 — map to a generic message, log detail server-side). · **LOW** SSRF DNS-rebind TOCTOU (resolve-then-pin). · **LOW** single-process throttles reset on redeploy. · **LOW** RLS migration comments say "RLS unenforced (superuser)," contradicting the non-bypassing prod role — update the comments (honest-labeling).
 
 ### Area 4 — Automated Tests — PASS
-158 `test()` calls across 21 real-Postgres test files; thesis-critical paths encoded (fail-closed, anchor-or-refuse, exactly-once, agent-cannot-act, invite single-use/expiry/no-overwrite/scope, completion idempotency).
-- **HIGH-4.1 — NO CI.** No `.github/workflows`; the 158-test suite runs only manually against a live PG. This is the single biggest systemic gap — a regression can reach prod unchallenged. **Fix: GitHub Actions with a `postgres` service container running `npm test` on push/PR.** · **LOW-4.2** per-file live-PG dependency (tests assume a reachable DB).
+153 tests (node --test runtime count) across 21 real-Postgres test files; thesis-critical paths encoded (fail-closed, anchor-or-refuse, exactly-once, agent-cannot-act, invite single-use/expiry/no-overwrite/scope, completion idempotency).
+- **HIGH-4.1 — NO CI.** No `.github/workflows`; the 153-test suite runs only manually against a live PG. This is the single biggest systemic gap — a regression can reach prod unchallenged. **Fix: GitHub Actions with a `postgres` service container running `npm test` on push/PR.** · **LOW-4.2** per-file live-PG dependency (tests assume a reachable DB).
 
 ### Area 5 — UI/UX — PASS (strong)
 Honest framing pervasive and load-bearing; 5E human sovereignty met; gasps shown not narrated; the prior Target gap is closed (public `/verify` break-it + `/home` live-fingerprint).
@@ -176,7 +176,7 @@ Target is aimed-at, not gated-on — but a differentiating surface that reaches 
 
 1. **Connector reality** — response is governed over a vendor-neutral seam until a design partner's EDR/SASE is wired. This is the structural reason it is "limited": it governs *simulated* containment until tools connect.
 2. **Pre-GA ops hardening (cheap, do first)** — the three Area-9 MEDs: graceful-shutdown handler, boot-time migration-drift preflight (+ stop leaking raw `pg` errors), `seed.js` prod guard. Plus set `SOC_OPERATOR_ALERT_WEBHOOK` + `SOC_SUPPORT_EMAIL` in Railway.
-3. **Close the systemic test gap BEFORE first external delivery — a hard gate, not a post-launch priority.** For a product sold on *provable trust*, shipping with no automated gate that stops a governance-spine regression from reaching prod is itself below the bar. Stand up CI (GitHub Actions + `postgres` service container) so the 158-test suite + a uniformity scan run on every push, and land it in the half-day before the first controlled delivery. Resolves the two no-CI HIGH findings (Areas 4 & 16).
+3. **Close the systemic test gap BEFORE first external delivery — a hard gate, not a post-launch priority.** For a product sold on *provable trust*, shipping with no automated gate that stops a governance-spine regression from reaching prod is itself below the bar. Stand up CI (GitHub Actions + `postgres` service container) so the 153-test suite + a uniformity scan run on every push, and land it in the half-day before the first controlled delivery. Resolves the two no-CI HIGH findings (Areas 4 & 16).
 4. **Staff-PII erasure path** (Area 13 MED) before onboarding real staff at scale.
 
 **To production-general:** (2)+(3)+(4) closed + ≥1 real connector wired for a live design partner + first external witness consuming `/verify`.
@@ -208,7 +208,7 @@ Target is aimed-at, not gated-on — but a differentiating surface that reaches 
 4. **Git-history secret scan now CLOSED** (prior + this run's sandboxed evaluator couldn't run git; main-loop ran gitleaks over 70 commits — clean).
 5. **`ratelimit.js prune()` confirmed wired**; a *separate* login-throttle Map remains un-pruned (new LOW).
 6. **Art.14 "miss" rejected** — the anchored, non-bypassable human approval/decline IS Art.14 oversight in substance; only a named receipt artifact is absent (LOW).
-7. **Test count** 144 → **158** (new invite + completion security tests).
+7. **Test count** 144 → **153** (node --test runtime count; an earlier 158 figure was a `test()`-grep overcount) — new invite + completion security tests.
 8. **Prod-runtime facts** (signing key `fffb3324312d8b90` non-ephemeral, PQC live, non-bypassing role) were verified in the prior run; this run graded the static tree + live headers/routes — re-curl those endpoints on the next deploy to refresh.
 
 ---
