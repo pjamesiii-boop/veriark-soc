@@ -32,7 +32,7 @@ provide (a real EDR/response connector; CSA licensing).
 
 ## Deploy steps (once #1 and #3 are provided)
 1. Provision Postgres; run `scripts/prod-db-setup.sql` as owner; `ALTER ROLE veriark_soc_app PASSWORD '…'`.
-2. Migrate as owner: `VERIARK_SOC_DB=<owner-dsn> npm run migrate`.
+2. Migrate as owner: `VERIARK_SOC_DB=<owner-dsn> npm run migrate`. **Migrate BEFORE (or with) each deploy.** With `SOC_SKIP_MIGRATE=1` the app runs a read-only drift preflight at boot: it WARNS loudly if a migration on disk is unrecorded in `schema_migrations`, and with `SOC_STRICT_MIGRATE=1` it REFUSES to boot on drift (so a schema-behind build fails the deploy instead of serving half-working). **If you apply a migration manually via psql, also record it** — `INSERT INTO schema_migrations(version) VALUES('0NN_name.sql')` — so the preflight stays accurate and strict mode is safe to enable.
 3. Create real operators/clients — **do NOT run `npm run seed` in prod** (it seeds demo credentials). Use:
    - `NEW_OPERATOR_PASSWORD='…' npm run create-operator -- <username> "<display name>" <junior|senior|lead>`
    - `NEW_CLIENT_PASSWORD='…' npm run create-client -- <institution-slug> <email> "<display name>"`
@@ -67,3 +67,23 @@ durable as this DB **plus** the Raptor ledger anchor (the external, independent 
   reconnects as the non-bypassing role — the REVOKEs are a prod-provisioning property, not in migrations.
 - **The ledger is the backstop:** even on total DB loss, each evidence package's hash was anchored to
   Raptor's append-only ledger, so historical evidence remains independently attestable.
+
+## Rollback (gauntlet Area-9 fold)
+
+Migrations are **forward-only** (no down-migrations by design — a down-migration on evidence/audit
+tables risks destroying provable records). Roll back in this order:
+
+1. **App rollback (fast, safe, reversible):** in Railway, redeploy the previous SUCCESS deployment
+   (Deployments → prior build → Redeploy). Use this for a bad app build; it does **not** touch the
+   schema, so it is safe as long as that build is schema-compatible with the current DB.
+2. **Schema rollback (only if a migration itself is the problem):** there are no down-migrations —
+   restore from the most recent good backup (see the restore drill above) into a fresh DB, re-run
+   `prod-db-setup.sql`, then point the app at it. **Prefer forward-fixing** with a new migration over a
+   restore wherever possible, since a restore loses everything written since the backup.
+3. **Ordering:** if both the app and a migration are bad, roll the **app back first** (stops new writes
+   against the bad schema), then decide whether a restore is truly needed.
+
+Interaction with the boot drift preflight: rolling the app back to a build that expects an **older**
+schema than the DB still boots (the preflight only refuses when the DB is *behind* the code, not ahead).
+Rolling **forward** to a build with new migrations refuses to boot until you migrate — migrate or
+restore accordingly.

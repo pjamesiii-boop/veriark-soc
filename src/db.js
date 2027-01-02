@@ -60,6 +60,26 @@ export class Db {
     return ran;
   }
 
+  // pendingMigrations returns migration files present on disk but NOT yet recorded in
+  // schema_migrations — READ-ONLY (no DDL), so it is safe for the non-bypassing prod app role.
+  // Used by the boot drift preflight when SOC_SKIP_MIGRATE=1 to refuse serving a schema-behind DB.
+  async pendingMigrations() {
+    const files = (await readdir(MIGRATIONS)).filter((f) => f.endsWith(".sql")).sort();
+    let applied;
+    try {
+      applied = new Set(
+        (await this.query("SELECT version FROM schema_migrations")).rows.map((r) => r.version));
+    } catch (e) {
+      // An ABSENT table (undefined_table / pg 42P01) means the DB was never migrated → all pending.
+      // Any OTHER error (permission denied, connection blip) must NOT be masked as all-pending — that
+      // would let SOC_STRICT_MIGRATE=1 false-refuse a working deploy. Rethrow so the caller treats it
+      // as "DB unreachable" (warn + boot) rather than drift.
+      if (e && e.code === "42P01") return files;
+      throw e;
+    }
+    return files.filter((f) => !applied.has(f));
+  }
+
   // withAdvisoryLock runs fn while holding a session-level advisory lock on `key`, on a DEDICATED
   // pooled connection — the acquire AND release happen on the SAME backend. This matters: a session
   // advisory lock is owned by the connection that took it, so releasing it via this.query() (a random

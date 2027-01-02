@@ -46,6 +46,23 @@ const HOST = process.env.HOST || "127.0.0.1"; // prod/containers must set HOST=0
 const baseUrl = process.env.RAPTOR_BASE_URL || "https://raptor.harpyits.com";
 const apiKey = process.env.RAPTOR_API_KEY || "";
 const operation = process.env.SOC_OPERATION || undefined;
+
+// Fail-fast env validation. In a PRODUCTION-LIKE boot (NODE_ENV=production, or the de-facto prod
+// marker SOC_SKIP_MIGRATE=1) we refuse to start on the one misconfiguration that is catastrophic
+// AND silent — a missing DB DSN, which would fall back to a local socket default — and loudly warn
+// on the others (loopback HOST, stub governance) so they can't degrade unnoticed. Dev keeps the
+// clearly-labelled stub/local defaults. (Gauntlet Area 9: fail-fast env validation.)
+{
+  const prodLike = process.env.NODE_ENV === "production" || process.env.SOC_SKIP_MIGRATE === "1";
+  if (prodLike) {
+    if (!process.env.VERIARK_SOC_DB && !process.env.DATABASE_URL) {
+      console.error("⟦ env ⟧ REFUSING TO BOOT (production-like: NODE_ENV=production or SOC_SKIP_MIGRATE=1) — VERIARK_SOC_DB is unset; the app would fall back to a local socket default. Set the production DB DSN and redeploy.");
+      process.exit(1);
+    }
+    if (HOST !== "0.0.0.0") console.warn("⟦ env ⟧ WARNING: HOST is not 0.0.0.0 in a production-like boot — a container would bind loopback and be unreachable.");
+    if (!apiKey) console.warn("⟦ env ⟧ WARNING: RAPTOR_API_KEY unset in a production-like boot — governance runs on the OFFLINE stub, NOT real governance.");
+  }
+}
 const reapMs = Number(process.env.SOC_APPROVING_TIMEOUT_MS || 120_000);
 const SESSION_TTL_S = 7 * 24 * 3600;
 
@@ -1729,14 +1746,47 @@ const server = http.createServer(async (req, res) => {
     if (req.method === "GET") return serveStatic(res, p);
     sendJSON(res, 405, { error: "method not allowed" });
   } catch (e) {
-    sendJSON(res, e.httpStatus || 500, { error: e.message });
+    if (e.httpStatus) {
+      // Intentional, caller-safe error (validation / conflict / etc.) — the message is meant for the client.
+      sendJSON(res, e.httpStatus, { error: e.message });
+    } else {
+      // Unexpected failure — log the detail server-side and return a generic message, so an internal
+      // pg / constraint / table-name detail never leaks to the client.
+      console.error(`[500] ${req.method} ${req.url}:`, e && e.stack ? e.stack : e);
+      sendJSON(res, 500, { error: "internal error" });
+    }
   }
 });
 
 // In prod the app connects as a NON-BYPASSING role (to activate RLS) which lacks DDL rights, so
 // migrations run as the DB owner in a separate deploy step and the app boots with SOC_SKIP_MIGRATE=1.
 if (process.env.SOC_SKIP_MIGRATE === "1") {
-  console.log("⟦ migrations ⟧ skipped (SOC_SKIP_MIGRATE=1) — run `npm run migrate` as the DB owner in a deploy step");
+  // Drift preflight: with boot-migration disabled, a schema-behind deploy would boot 200-OK and
+  // fail only at the first query that touches the missing object (leaking a raw pg error). Detect
+  // it up front (read-only) and REFUSE to serve, so a half-migrated deploy fails loudly here
+  // instead of silently half-working. Run `npm run migrate` as the DB owner, then redeploy.
+  try {
+    const pending = await db.pendingMigrations();
+    if (pending.length) {
+      const msg = `⟦ migrations ⟧ DRIFT — ${pending.length} migration(s) on disk not recorded in schema_migrations: ${pending.join(", ")}`;
+      if (process.env.SOC_STRICT_MIGRATE === "1") {
+        // Strict mode: refuse to serve a schema-behind DB. Enable in prod ONLY once schema_migrations
+        // is confirmed to record every applied migration (manually-applied DDL must be recorded too —
+        // see PRODUCTION.md), else a bookkeeping gap would falsely block a working deploy.
+        console.error(`${msg}\n⟦ migrations ⟧ REFUSING TO BOOT (SOC_STRICT_MIGRATE=1) — run \`npm run migrate\` as the DB owner (or record the applied migrations in schema_migrations), then redeploy.`);
+        process.exit(1);
+      }
+      // Default: surface loudly but do NOT block — a bookkeeping gap (DDL applied manually without a
+      // schema_migrations row) would otherwise take a WORKING deploy offline. The raw-error leak that
+      // a genuinely schema-behind boot would cause is separately closed (generic 500 + server log).
+      console.warn(`${msg}\n⟦ migrations ⟧ serving anyway — set SOC_STRICT_MIGRATE=1 to refuse on drift. If these were applied manually, record them in schema_migrations (PRODUCTION.md).`);
+    } else {
+      console.log("⟦ migrations ⟧ skipped (SOC_SKIP_MIGRATE=1) — schema up to date (0 pending)");
+    }
+  } catch (e) {
+    // DB unreachable at boot — do NOT hard-fail on a transient; /healthz gates readiness.
+    console.warn(`⟦ migrations ⟧ drift preflight could not reach the DB (${e.message}) — booting; /healthz will report readiness`);
+  }
 } else {
   const ran = await db.migrate();
   if (ran.length) console.log(`⟦ migrations applied ⟧ ${ran.join(", ")}`);
