@@ -149,7 +149,7 @@ const CACHED_TOOLS = TOOL_SCHEMAS.map((t, i) => (i === TOOL_SCHEMAS.length - 1 ?
 
 export class AnthropicReasoner {
   #apiKey; #model; #fetch; #timeoutMs; #maxTokens;
-  constructor({ apiKey, model = process.env.SOC_AGENT_MODEL || "claude-sonnet-5-6", fetchImpl = globalThis.fetch, timeoutMs = Number(process.env.SOC_AGENT_TIMEOUT_MS || 60000), maxTokens = 2048 } = {}) {
+  constructor({ apiKey, model = process.env.SOC_AGENT_MODEL || "claude-sonnet-4-6", fetchImpl = globalThis.fetch, timeoutMs = Number(process.env.SOC_AGENT_TIMEOUT_MS || 60000), maxTokens = 2048 } = {}) {
     if (!apiKey) throw new Error("AnthropicReasoner: apiKey required");
     this.#apiKey = apiKey; this.#model = model; this.#fetch = fetchImpl; this.#timeoutMs = timeoutMs; this.#maxTokens = maxTokens;
   }
