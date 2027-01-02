@@ -79,7 +79,7 @@
         <div class="doc">
           <div class="complete" id="completeBanner" hidden>
             <span class="ic" aria-hidden="true">✓</span>
-            <div><h2>Training complete</h2><p>You've completed <b>${esc(mod.title)}</b><span class="when"></span>. You can revisit any section anytime.</p></div>
+            <div><h2>Training complete</h2><p>You've completed <b>${esc(mod.title)}</b><span class="when"></span>. You can revisit any section anytime.</p><p class="record-status" hidden></p></div>
           </div>
           <header class="doc-head">
             <div class="eyebrow">${esc(mod.audience)} · Training</div>
@@ -99,6 +99,7 @@
     const pc = mount.querySelector(".pc");
     const banner = mount.querySelector("#completeBanner");
     const whenEl = banner.querySelector(".when");
+    let firedComplete = false;
 
     function refreshProgress() {
       const n = countDone();
@@ -112,6 +113,7 @@
         if (!state.completedAt) { state.completedAt = new Date().toISOString(); store.write(mod.id, state); }
         whenEl.textContent = state.completedAt ? ` on ${fmtDate(state.completedAt)}` : "";
         banner.hidden = false;
+        if (!firedComplete && typeof opts.onComplete === "function") { firedComplete = true; opts.onComplete(mod.id, banner); }
       } else {
         banner.hidden = true;
       }

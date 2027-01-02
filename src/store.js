@@ -569,6 +569,38 @@ export class IncidentStore {
     return { head: row ? row.hash : null, count: n };
   }
 
+  // ---- Training completion records (audit-backed; see migration 020) ----
+  // Record a completion once per (analyst, module, version). Returns the new row, or null if it already
+  // existed (ON CONFLICT DO NOTHING) — the caller audits only a genuinely new completion.
+  async recordTrainingCompletion({ analystId, username, moduleId, moduleVersion }) {
+    return (await this.db.query(
+      `INSERT INTO training_completions (analyst_id, actor_username, module_id, module_version)
+       VALUES ($1, $2, $3, $4)
+       ON CONFLICT (analyst_id, module_id, module_version) DO NOTHING
+       RETURNING id, completed_at`,
+      [analystId, username, moduleId, moduleVersion])).rows[0] || null;
+  }
+
+  // This analyst's own completions (latest first) — drives the "recorded" state on the training page.
+  async analystTrainingCompletions(analystId) {
+    return (await this.db.query(
+      `SELECT module_id, module_version, completed_at
+         FROM training_completions WHERE analyst_id = $1 ORDER BY completed_at DESC`,
+      [analystId])).rows;
+  }
+
+  // Team compliance overview for the CURRENT version of a module: every analyst + whether they've
+  // completed it (completed_at null = outstanding). Outstanding first, then by username. Lead-gated read.
+  async trainingComplianceOverview(moduleId, moduleVersion) {
+    return (await this.db.query(
+      `SELECT a.id, a.username, a.display_name, a.role, tc.completed_at
+         FROM analysts a
+         LEFT JOIN training_completions tc
+           ON tc.analyst_id = a.id AND tc.module_id = $1 AND tc.module_version = $2
+        ORDER BY (tc.completed_at IS NULL) DESC, a.username ASC`,
+      [moduleId, moduleVersion])).rows;
+  }
+
   // Recompute the whole hash chain and report whether it is intact. Contract: proves no CHAINED row was
   // altered, reordered, or deleted; it does NOT prove completeness (a best-effort write that never landed
   // leaves no gap). Rows predating the chain (hash IS NULL) are excluded and reported separately.

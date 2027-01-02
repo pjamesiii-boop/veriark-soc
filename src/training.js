@@ -11,6 +11,7 @@
 
 export const customerModule = {
   id: "customer",
+  version: 1, // bump when content changes materially → a new version requires re-completion
   audience: "Veriark clients",
   title: "Getting the most from Veriark",
   subtitle: "How your managed security works, how to read what we do for you, and how to prove it for yourself.",
@@ -206,6 +207,7 @@ export const customerModule = {
 
 export const analystModule = {
   id: "analyst",
+  version: 1, // bump when content changes materially → a new version requires re-completion
   audience: "Veriark engineers & analysts",
   title: "Operating the Veriark SOC",
   subtitle: "The governed-execution spine, how to run an incident to provable resolution, and the honesty discipline that is non-negotiable.",

@@ -51,3 +51,11 @@ REVOKE UPDATE, DELETE ON access_log FROM veriark_soc_app;
 -- never hard-deletes an exposure; FK ON DELETE CASCADE purges on institution offboard (privacy). If the
 -- ALTER DEFAULT PRIVILEGES above did not cover the new table, run:
 --   GRANT SELECT, INSERT, UPDATE ON exposures TO veriark_soc_app;
+
+-- IMMUTABLE training completions (migration 020). Run AFTER 020. A completion is an attestation record
+-- and is mirrored to the tamper-evident audit chain; the app writes it ONCE and must never edit/delete it.
+-- REVOKE UPDATE/DELETE makes immutability a DB property (same contract as case_notes/investigations/
+-- access_log). FK ON DELETE CASCADE still purges on analyst offboard (privacy); the access_log entry
+-- remains as the durable evidence. (If ALTER DEFAULT PRIVILEGES did not cover the new table, also run:
+--   GRANT SELECT, INSERT ON training_completions TO veriark_soc_app;)
+REVOKE UPDATE, DELETE ON training_completions FROM veriark_soc_app;

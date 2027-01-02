@@ -10,6 +10,19 @@
 <style>
   .switchbar{max-width:1120px;margin:0 auto;padding:18px 16px 0;display:flex;gap:14px;align-items:center;flex-wrap:wrap}
   .switchbar .sl{font-size:11px;letter-spacing:.12em;text-transform:uppercase;color:var(--faint);font-weight:700}
+  .leadpanel{max-width:1120px;margin:16px auto 0;padding:0 16px}
+  .leadpanel > div.card{background:#fff;border:1px solid var(--line);border-radius:12px;padding:18px 20px}
+  .lp-head{display:flex;justify-content:space-between;align-items:baseline;flex-wrap:wrap;gap:8px;margin-bottom:12px}
+  .lp-head b{color:var(--navy)}
+  .lp-count{font-size:13px;color:var(--muted);font-variant-numeric:tabular-nums}
+  .lp-table{width:100%;border-collapse:collapse;font-size:14px}
+  .lp-table th{text-align:left;font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:var(--faint);font-weight:700;padding:6px 10px;border-bottom:1px solid var(--line)}
+  .lp-table td{padding:9px 10px;border-bottom:1px solid #eef1f6}
+  .lp-table .ok{color:var(--green);font-weight:600;white-space:nowrap}
+  .lp-table .pend{color:var(--amber);font-weight:600}
+  .lp-note{font-size:12.5px;color:var(--muted);margin:12px 0 0}
+  .recorded-note{background:rgba(15,138,77,.08);border:1px solid #bfe3cd;border-radius:9px;padding:11px 14px;font-size:14px;color:#0b5c35;margin-bottom:20px}
+  .record-status{margin-top:10px!important;font-size:14px;color:#c6d3e6}
 </style>
 </head>
 <body>
@@ -31,6 +44,8 @@
     </div>
   </div>
 
+  <div id="leadPanel" class="leadpanel" hidden></div>
+
   <main id="root"><div class="loadstate">Loading training…</div></main>
 
   <div id="overlay" class="overlay" hidden>
@@ -51,7 +66,9 @@
   <script>
     const $ = (s, r = document) => r.querySelector(s);
     const $$ = (s, r = document) => Array.from(r.querySelectorAll(s));
-    let modules = null, current = "analyst";
+    const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+    const fmtD = (d) => { try { return new Date(d).toLocaleDateString(undefined, { year: "numeric", month: "short", day: "2-digit" }); } catch { return ""; } };
+    let modules = null, current = "analyst", serverStatus = {}, canViewTeam = false;
     async function api(method, path, body) {
       const r = await fetch(path, { method, credentials: "same-origin", headers: { "content-type": "application/json" }, body: body ? JSON.stringify(body) : undefined });
       return { status: r.status, body: await r.json().catch(() => ({})) };
@@ -64,6 +81,8 @@
         return;
       }
       modules = r.body.modules;
+      serverStatus = r.body.status || {};
+      canViewTeam = !!r.body.canViewTeam;
       const me = (await api("GET", "/api/auth/me")).body.analyst;
       if (me) {
         $("#whoName").textContent = me.displayName || me.username;
@@ -74,18 +93,71 @@
       $("#switchbar").hidden = false;
       $$(".switcher button").forEach((b) => b.addEventListener("click", () => { if (current !== b.dataset.m) { current = b.dataset.m; renderCurrent(); window.scrollTo({ top: 0, behavior: "auto" }); } }));
       renderCurrent();
+      if (canViewTeam) loadTeam();
     }
     function renderCurrent() {
       $$(".switcher button").forEach((b) => b.setAttribute("aria-selected", String(b.dataset.m === current)));
       const mount = $("#root");
-      window.VeriarkTraining.render({ mount, module: modules[current] });
+      window.VeriarkTraining.render({ mount, module: modules[current], onComplete });
+      const doc = mount.querySelector(".doc");
+      // Server-truth "already on record" note — shown even if this browser's local progress is fresh.
+      const st = serverStatus[current];
+      if (doc && st && st.completed) {
+        const n = document.createElement("div");
+        n.className = "recorded-note";
+        n.innerHTML = `<b>On your training record.</b> You completed this module (v${esc(st.version)}) on ${esc(fmtD(st.at))}. Reviewing it again won't change your record.`;
+        doc.insertBefore(n, doc.firstChild);
+      }
       if (current === "customer") {
         const note = document.createElement("div");
         note.className = "audience-note";
         note.innerHTML = "<div><b>Customer view.</b> This is exactly what your clients see. Review it so you know what they've been taught.</div>";
-        const doc = mount.querySelector(".doc");
         if (doc) doc.insertBefore(note, doc.firstChild);
       }
+    }
+    // Fired by the renderer when a module reaches 100%. Records the completion server-side (idempotent),
+    // unless the server already has it, then reflects the recorded state in the completion banner.
+    async function onComplete(moduleId, banner) {
+      let at, version, already;
+      const known = serverStatus[moduleId];
+      if (known && known.completed) { at = known.at; version = known.version; already = true; }
+      else {
+        const r = await api("POST", "/api/training/complete", { moduleId });
+        if (r.status !== 200) return;
+        at = r.body.at; version = r.body.version; already = r.body.alreadyRecorded;
+        serverStatus[moduleId] = { completed: true, at, version };
+        if (canViewTeam && moduleId === "analyst") loadTeam();
+      }
+      const el = banner && banner.querySelector(".record-status");
+      if (el) {
+        el.hidden = false;
+        el.innerHTML = already
+          ? `✓ Already on your Veriark training record — module v${esc(version)}, ${esc(fmtD(at))}.`
+          : `✓ Recorded to your Veriark training record — module v${esc(version)}, ${esc(fmtD(at))}. Written to the tamper-evident audit log.`;
+      }
+    }
+    // Lead-only: team training-compliance overview (the evidence surface).
+    async function loadTeam() {
+      const el = $("#leadPanel"); if (!el) return;
+      const r = await api("GET", "/api/training/completions");
+      if (r.status !== 200 || !Array.isArray(r.body.analysts)) { el.hidden = true; return; }
+      const rows = r.body.analysts;
+      const done = rows.filter((a) => a.completedAt).length;
+      el.hidden = false;
+      el.innerHTML = `<div class="card">
+        <div class="lp-head">
+          <div><b>Team training status</b> — ${esc(r.body.module.title)} (v${esc(r.body.module.version)})</div>
+          <div class="lp-count">${done} of ${rows.length} analysts complete</div>
+        </div>
+        <table class="lp-table"><thead><tr><th>Analyst</th><th>Role</th><th>Status</th></tr></thead><tbody>
+          ${rows.map((a) => `<tr>
+            <td>${esc(a.displayName || a.username)}</td>
+            <td>${esc(a.role)}</td>
+            <td>${a.completedAt ? `<span class="ok">✓ ${esc(fmtD(a.completedAt))}</span>` : `<span class="pend">Outstanding</span>`}</td>
+          </tr>`).join("")}
+        </tbody></table>
+        <p class="lp-note">Each completion is an authenticated attestation written to the tamper-evident audit log — evidence for security-awareness training (SOC 2 / NIST 800-171 / CMMC).</p>
+      </div>`;
     }
     function showLogin() {
       $("#root").innerHTML = "";

@@ -937,7 +937,7 @@ const server = http.createServer(async (req, res) => {
       // C8 — load this analyst's client scope ([] = unscoped = all clients).
       analyst.scopeIds = await store.analystScopes(analyst.id);
       // C8 — viewer is READ-ONLY: block every operator mutation (GET is always allowed; auth/logout exempt).
-      if (req.method !== "GET" && !p.startsWith("/api/auth/") && !canMutate(analyst.role)) {
+      if (req.method !== "GET" && !p.startsWith("/api/auth/") && p !== "/api/training/complete" && !canMutate(analyst.role)) {
         return sendJSON(res, 403, { error: "your role is viewer — read-only access" });
       }
       // C8 — a scoped analyst may only touch their assigned clients. Central guard over every
@@ -952,13 +952,47 @@ const server = http.createServer(async (req, res) => {
     // clients are trained on. A client session can NEVER reach this: currentAnalyst reads only the
     // vsoc_session cookie, so a customer (vsoc_client only) is already refused by the 401 gate above.
     if (analyst && req.method === "GET" && p === "/api/training") {
-      return sendJSON(res, 200, { modules: { analyst: MODULES.analyst, customer: MODULES.customer } });
+      const mine = await store.analystTrainingCompletions(analyst.id);
+      const statusFor = (m) => {
+        const row = mine.find((r) => r.module_id === m.id && r.module_version === m.version);
+        return row ? { completed: true, at: row.completed_at, version: m.version } : { completed: false, version: m.version };
+      };
+      return sendJSON(res, 200, {
+        modules: { analyst: MODULES.analyst, customer: MODULES.customer },
+        status: { analyst: statusFor(MODULES.analyst), customer: statusFor(MODULES.customer) },
+        canViewTeam: analyst.role === "lead",
+      });
+    }
+    // Team training-compliance overview for the analyst module's CURRENT version (lead-only evidence view).
+    if (analyst && req.method === "GET" && p === "/api/training/completions") {
+      if (analyst.role !== "lead") return sendJSON(res, 403, { error: "lead access required" });
+      const mod = MODULES.analyst;
+      const rows = await store.trainingComplianceOverview(mod.id, mod.version);
+      return sendJSON(res, 200, {
+        module: { id: mod.id, title: mod.title, version: mod.version },
+        analysts: rows.map((r) => ({ username: r.username, displayName: r.display_name, role: r.role, completedAt: r.completed_at })),
+      });
     }
 
     // CSRF defense-in-depth atop SameSite=Strict: refuse a cross-origin state-changing request.
     if (isApi && req.method !== "GET") {
       const origin = req.headers.origin;
       if (origin && origin !== expectedOrigin(req)) return sendJSON(res, 403, { error: "cross-origin request refused" });
+    }
+
+    // Record THIS analyst's completion of a training module (viewer-exempt — every analyst is trained).
+    // Idempotent per (analyst, module, current version); a genuinely NEW completion is mirrored to the
+    // tamper-evident audit log (access_log), making it audit-backed SOC2/CMMC evidence. Honest: this
+    // attests completion by an authenticated analyst at server time — not a proctored exam result.
+    if (req.method === "POST" && p === "/api/training/complete") {
+      const b = await body(req);
+      const mod = MODULES[b.moduleId];
+      if (!mod) return sendJSON(res, 400, { error: "unknown training module" });
+      const rec = await store.recordTrainingCompletion({ analystId: analyst.id, username: analyst.username, moduleId: mod.id, moduleVersion: mod.version });
+      if (rec) await store.logAccess({ actorKind: "analyst", actor: analyst.username, action: "training_completed", detail: `module ${mod.id} v${mod.version}` }).catch(() => {});
+      const mine = await store.analystTrainingCompletions(analyst.id);
+      const row = mine.find((r) => r.module_id === mod.id && r.module_version === mod.version);
+      return sendJSON(res, 200, { recorded: true, alreadyRecorded: !rec, moduleId: mod.id, version: mod.version, at: row ? row.completed_at : null });
     }
 
     // Unified cross-client triage queue — every client's incidents in one prioritized view (the SOC queue).
