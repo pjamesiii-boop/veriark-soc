@@ -11,7 +11,7 @@ import http from "node:http";
 import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { dirname, join, extname, normalize, sep } from "node:path";
-import { randomUUID } from "node:crypto";
+import { randomUUID, randomBytes } from "node:crypto";
 import { RaptorClient } from "./raptor.js";
 import { SOCEngine } from "./soc.js";
 import { PlaybookEngine } from "./playbook.js";
@@ -565,7 +565,7 @@ async function runViewById(instId, incidentId, runId) {
   return run ? runToView(run) : null;
 }
 
-function sendJSON(res, code, obj) { res.writeHead(code, { "content-type": "application/json" }); res.end(JSON.stringify(obj)); }
+function sendJSON(res, code, obj) { res.writeHead(code, { "content-type": "application/json", "x-content-type-options": "nosniff" }); res.end(JSON.stringify(obj)); }
 const publicAnalyst = (a) => ({ id: a.id, username: a.username, displayName: a.display_name, role: a.role });
 
 function parseCookies(req) {
@@ -588,8 +588,24 @@ async function serveStatic(res, urlPath) {
   const file = normalize(join(PUB, rel));
   if (file !== PUB && !file.startsWith(PUB + sep)) return sendJSON(res, 403, { error: "forbidden" }); // trailing-sep guard: a sibling dir can't satisfy the prefix
   try {
+    const ext = extname(file);
+    if (ext === ".html") {
+      // Strict, nonce-based CSP — a real XSS backstop (script-src has NO 'unsafe-inline'): inline <script>
+      // blocks run only with this per-response nonce; everything else is same-origin. style-src keeps
+      // 'unsafe-inline' (inline <style>/style= attrs are used; style injection is far lower risk than script).
+      const nonce = randomBytes(16).toString("base64");
+      const html = (await readFile(file)).toString("utf8").replace(/<script(?=[\s>])/g, `<script nonce="${nonce}"`);
+      res.writeHead(200, {
+        "content-type": "text/html; charset=utf-8",
+        "content-security-policy": `default-src 'self'; script-src 'self' 'nonce-${nonce}'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'`,
+        "x-content-type-options": "nosniff",
+        "x-frame-options": "DENY",
+        "referrer-policy": "strict-origin-when-cross-origin",
+      });
+      return res.end(html);
+    }
     const buf = await readFile(file);
-    res.writeHead(200, { "content-type": MIME[extname(file)] || "application/octet-stream" });
+    res.writeHead(200, { "content-type": MIME[ext] || "application/octet-stream", "x-content-type-options": "nosniff" });
     res.end(buf);
   } catch { sendJSON(res, 404, { error: "not found" }); }
 }
