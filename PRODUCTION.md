@@ -1,6 +1,6 @@
 # Veriark SOC — Production Wiring
 
-The app is built, independently reviewed, gauntlet-passed (149 tests), and **deployed live** to production
+The app is built, independently reviewed, gauntlet-passed (144 tests), and **deployed live** to production
 (`veriarkhq.com`, governing via the production Raptor tenant, RLS active, stable signing key
 `fffb3324312d8b90`). This runbook documents the live wiring and the inputs that remain the founder's to
 provide (a real EDR/response connector; CSA licensing).

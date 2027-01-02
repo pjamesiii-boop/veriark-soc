@@ -5,6 +5,13 @@ VAPT · GRC · Forensics). This is the governed incident-response core whose **w
 proof**: a reproducible, source-cited, chain-of-custody **evidence package** a board, auditor, or
 regulator will accept — the thing a generic SOC cannot produce.
 
+**Veriark delivers as a three-product, governed-native managed program — all anchoring to Raptor:**
+this **SOC** (governed detect + respond + provable evidence) · **Estalon** (autonomous vulnerability
+remediation with proof — find → fix → prove-gone → attest) · **Entente** (CMMC / NIST 800-171
+certification). The client portal now presents all three as one "security program" over a single
+cross-product proof ledger. **This repo is the SOC**; Estalon and Entente are separate repos that anchor
+to the same Raptor ledger (no shared client identity yet — the cross-product ledger is the seam).
+
 It is a **standalone Node/JS app** that consumes the **Raptor** governed-AI platform over its HTTP
 API. Raptor is a dependency, never embedded:
 

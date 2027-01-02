@@ -5,6 +5,8 @@
 **Authoritative spec (conformance anchor):** `docs/capability-map.md` (founder-driven, tier-sequenced; not FORGE — no A4 manifest). **Addendum:** `docs/verification/product-addendum.md`.
 **Method:** 6 independent evaluators (fan-out), each evidence-bound against the committed tree + the 144-test suite; the main agent reverified the prod runtime facts the sandboxed evaluators could not reach, and drove the authenticated operator UI live this session. Report overwrites any prior run (Rule 7).
 
+> **⚠ Post-run delta (2027-01-01 — after HEAD `cfb1ca1`; this body is the dated 2026-12-31 snapshot, NOT independently re-graded).** Three findings below that gated general signup have since shipped and are live in prod (`veriarkhq.com`): the **public in-browser verifier** (`public/verify.html` → `/verify`; the Target's "no in-browser verifier in this repo" line is obsolete), the **in-product support path** (`/support`, capability-map D7), and the **external witness surface** (marketing `/home` + the public tamper/verify demo). Therefore the Area-12 *witness gap*, the SAPIENT-floor *support/witness "Below"* row, and *Path to general signup* items 3–4 are **CLOSED** in the running product. Also: prod is now served at **`veriarkhq.com`** (custom domain), the suite is **144 tests** (green), and the client portal is now the unified **"Security Program"** surface (D1). The remaining launch gates are **EDR-connector wiring (#2)** and **design-partner adoption (#5)**. A full independent re-grade is the proper refresh of the launch-readiness verdict; treat the body below as historical for the closed items.
+
 ---
 
 ## VERDICT
