@@ -565,7 +565,15 @@ async function runViewById(instId, incidentId, runId) {
   return run ? runToView(run) : null;
 }
 
-function sendJSON(res, code, obj) { res.writeHead(code, { "content-type": "application/json", "x-content-type-options": "nosniff" }); res.end(JSON.stringify(obj)); }
+// HSTS is ignored by browsers over plain http (RFC 6797) and applies over https (TLS terminates at the
+// Railway/edge), so it's safe to send unconditionally.
+const HSTS = "max-age=31536000; includeSubDomains";
+// Report/posture HTML carries NO scripts (pure content + inline style), so it gets a stricter script-src 'none'.
+const REPORT_CSP = "default-src 'self'; script-src 'none'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'";
+// One definition of the HTML security-header set so serveStatic and the report routes can't drift.
+const htmlSecurityHeaders = (csp) => ({ "content-type": "text/html; charset=utf-8", "content-security-policy": csp, "strict-transport-security": HSTS, "x-content-type-options": "nosniff", "x-frame-options": "DENY", "referrer-policy": "strict-origin-when-cross-origin" });
+
+function sendJSON(res, code, obj) { res.writeHead(code, { "content-type": "application/json", "x-content-type-options": "nosniff", "strict-transport-security": HSTS }); res.end(JSON.stringify(obj)); }
 const publicAnalyst = (a) => ({ id: a.id, username: a.username, displayName: a.display_name, role: a.role });
 
 function parseCookies(req) {
@@ -595,13 +603,7 @@ async function serveStatic(res, urlPath) {
       // 'unsafe-inline' (inline <style>/style= attrs are used; style injection is far lower risk than script).
       const nonce = randomBytes(16).toString("base64");
       const html = (await readFile(file)).toString("utf8").replace(/<script(?=[\s>])/g, `<script nonce="${nonce}"`);
-      res.writeHead(200, {
-        "content-type": "text/html; charset=utf-8",
-        "content-security-policy": `default-src 'self'; script-src 'self' 'nonce-${nonce}'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'`,
-        "x-content-type-options": "nosniff",
-        "x-frame-options": "DENY",
-        "referrer-policy": "strict-origin-when-cross-origin",
-      });
+      res.writeHead(200, htmlSecurityHeaders(`default-src 'self'; script-src 'self' 'nonce-${nonce}'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'`));
       return res.end(html);
     }
     const buf = await readFile(file);
@@ -891,7 +893,7 @@ const server = http.createServer(async (req, res) => {
         if (row.status !== "resolved") return sendJSON(res, 409, { error: "no evidence package yet — this incident is not resolved" });
         await store.logAccess({ institutionId: client.institution_id, actorKind: "client", actor: client.username, incidentId: row.id, action: "viewed_report" }).catch(() => {});
         const report = buildReport({ name: client.institution_name, slug: client.institution_slug }, row, { redact: true });
-        if (mm[2] === ".html") { res.writeHead(200, { "content-type": "text/html; charset=utf-8" }); return res.end(renderReportHTML(report)); }
+        if (mm[2] === ".html") { res.writeHead(200, htmlSecurityHeaders(REPORT_CSP)); return res.end(renderReportHTML(report)); }
         return sendJSON(res, 200, { report });
       }
       // D5 — the client's own posture reports (periodic, verifiable).
@@ -903,7 +905,7 @@ const server = http.createServer(async (req, res) => {
         const rep = await store.getPostureReport(client.institution_id, pm[1]);
         if (!rep) return sendJSON(res, 404, { error: "report not found" });
         await store.logAccess({ institutionId: client.institution_id, actorKind: "client", actor: client.username, action: "viewed_posture_report", detail: rep.id }).catch(() => {});
-        if (pm[2] === ".html") { res.writeHead(200, { "content-type": "text/html; charset=utf-8" }); return res.end(renderPostureHTML(postureReportForRender(rep))); }
+        if (pm[2] === ".html") { res.writeHead(200, htmlSecurityHeaders(REPORT_CSP)); return res.end(renderPostureHTML(postureReportForRender(rep))); }
         return sendJSON(res, 200, { report: { ...reportRowView(rep), content: rep.content } });
       }
       // UNIFIED SECURITY PROGRAM — the client's whole Veriark program (Detect · Fix · Comply) on one
@@ -1401,7 +1403,7 @@ const server = http.createServer(async (req, res) => {
       if (row.status !== "resolved") return sendJSON(res, 409, { error: "no evidence package yet — the incident is not resolved" });
       await store.logAccess({ institutionId: inst.id, actorKind: "analyst", actor: analyst.username, incidentId: row.id, action: "viewed_report" }).catch(() => {});
       const report = buildReport(inst, row);
-      if (m[3] === ".html") { res.writeHead(200, { "content-type": "text/html; charset=utf-8" }); return res.end(renderReportHTML(report)); }
+      if (m[3] === ".html") { res.writeHead(200, htmlSecurityHeaders(REPORT_CSP)); return res.end(renderReportHTML(report)); }
       return sendJSON(res, 200, { report });
     }
 
@@ -1612,7 +1614,7 @@ const server = http.createServer(async (req, res) => {
       if (!inst) return sendJSON(res, 404, { error: `unknown institution "${m[1]}"` });
       const rep = await store.getPostureReport(inst.id, m[2]);
       if (!rep) return sendJSON(res, 404, { error: "report not found" });
-      if (m[3] === ".html") { res.writeHead(200, { "content-type": "text/html; charset=utf-8" }); return res.end(renderPostureHTML(postureReportForRender(rep))); }
+      if (m[3] === ".html") { res.writeHead(200, htmlSecurityHeaders(REPORT_CSP)); return res.end(renderPostureHTML(postureReportForRender(rep))); }
       return sendJSON(res, 200, { report: { ...reportRowView(rep), content: rep.content } });
     }
     // Demo: generate a burst of raw auth-failure events from one source so the brute-force rule fires and
