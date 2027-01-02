@@ -1,144 +1,235 @@
-# Verification Gauntlet — Veriark SOC (MSSP platform)
+# Verification Gauntlet — Veriark SOC
 
-**Product:** Veriark managed-SOC platform (standalone Node/ESM app consuming the Raptor governed-execution platform over HTTP).
-**HEAD:** `cfb1ca1` · **Run date:** 2026-12-31 · **Prod:** https://veriark-soc-production.up.railway.app (Railway, `node:24-slim`, Postgres).
-**Authoritative spec (conformance anchor):** `docs/capability-map.md` (founder-driven, tier-sequenced; not FORGE — no A4 manifest). **Addendum:** `docs/verification/product-addendum.md`.
-**Method:** 6 independent evaluators (fan-out), each evidence-bound against the committed tree + the 144-test suite; the main agent reverified the prod runtime facts the sandboxed evaluators could not reach, and drove the authenticated operator UI live this session. Report overwrites any prior run (Rule 7).
-
-> **⚠ Post-run delta (2027-01-01 — after HEAD `cfb1ca1`; this body is the dated 2026-12-31 snapshot, NOT independently re-graded).** Three findings below that gated general signup have since shipped and are live in prod (`veriarkhq.com`): the **public in-browser verifier** (`public/verify.html` → `/verify`; the Target's "no in-browser verifier in this repo" line is obsolete), the **in-product support path** (`/support`, capability-map D7), and the **external witness surface** (marketing `/home` + the public tamper/verify demo). Therefore the Area-12 *witness gap*, the SAPIENT-floor *support/witness "Below"* row, and *Path to general signup* items 3–4 are **CLOSED** in the running product. Also: prod is now served at **`veriarkhq.com`** (custom domain), the suite is **144 tests** (green), and the client portal is now the unified **"Security Program"** surface (D1). The remaining launch gates are **EDR-connector wiring (#2)** and **design-partner adoption (#5)**. A full independent re-grade is the proper refresh of the launch-readiness verdict; treat the body below as historical for the closed items.
-
----
-
-## VERDICT
-
-**PASS — zero hard failures across all 17 areas (0–16). No blocker or high-severity issues open.**
-
-**Production-readiness: engineering-ready for controlled validation (controlled beta / limited design-partner users).** Not yet cleared for general signup — four founder-adjudicated items gate that step (below). This matches the gauntlet's own rule: *passing means engineering-ready for controlled validation, not automatically unrestricted launch.*
-
-**Launch recommendation: `production-ready for limited users` (controlled beta with named design partners).**
-
-The product's own honest posture concurs: the gating constraint is **adoption/evidence (real design partners), not capability** — every Tier-4 frontier capability now ships and is verified sound.
+**Product:** Veriark managed-SOC (MSSP) platform · **Repo:** `/Users/pjamesiii/Documents/veriark-soc` · **Prod:** https://veriarkhq.com
+**HEAD graded:** `bb82221` (working tree clean) · **Supersedes:** prior run at `cfb1ca1` (2026-12-31) per Final-Report Rule 7
+**Run date:** 2027-01-02
+**Spec-of-record:** `docs/capability-map.md` · **Product addendum:** `docs/verification/product-addendum.md`
+**Method:** 6 independent, adversarial, evidence-bound evaluators (fan-out across all 17 areas), each binding every claim to `file:line` against the committed tree, plus an independent refutation pass folded into Areas 0/8/9. Main-loop direct verification: git-history secret scan (gitleaks, 70 commits) + live prod header/route checks.
+**Competitive floor (category incumbents, internal benchmark only — never named outbound):** Arctic Wolf · Expel · Red Canary · Palo Alto Cortex XSOAR · Splunk SOAR · Tenable · Qualys · XM Cyber.
 
 ---
 
-## Area summary table
+## VERDICT: **production-limited** — launchable for controlled managed-SOC delivery; the gate is adoption + connector-wiring, not capability.
 
-| # | Area | Verdict | Blocker/High | Notable findings |
-|---|---|---|---|---|
-| 0 | Feature Completeness & Thesis | **PASS** | 0 | Thesis real on every path; gasps shown; category-teardown removes MDR opacity, mitigates SOAR brittleness, contains agentic "confident-but-wrong" |
-| 1 | Requirements / Spec Conformance | **PASS** | 0 | Every ✅ capability-map row Met + reachable; LOW: `engines` looser than E3 runtime req |
-| 2 | Architecture | **PASS** | 0 | No circular deps; invariants survive direct bypass attempts; 3 files >500 LOC cohesive |
-| 3 | Security | **PASS** | 0 | Tenant isolation holds on every route; `?slug=`/`?institution=` bypass fixed+reconfirmed; secrets clean |
-| 4 | Automated Tests | **PASS (strong)** | 0 | 144 tests on real Postgres; every thesis-critical path covered |
-| 5 | UI/UX | **PASS (strong)** | 0 | MED: 10-button masthead density (mitigated by hero); honesty pervasive; 5E sovereignty met |
-| 6 | E2E / Lived Journeys | **PASS** | 0 | Every stuck/broken state recovers to an honestly-labelled state; no dead-ends |
-| 7 | Data Integrity | **PASS** | 0 | Anchor-or-refuse holds; MED: audit `access_log` is detection-only (no REVOKE) — honestly framed |
-| 8 | Performance | **PASS (scale-bounded)** | 0 | MED×2: un-indexed `data->>` scans, synchronous ~11–30s investigations; LOW: `prune()` never called |
-| 9 | Deployment Readiness | **PASS** | 0 | RESOLVED: stable signing key `fffb3324312d8b90` live (`ephemeral:false`) + backed up off-Railway; prod PQC + non-bypassing role reverified |
-| 10 | AI Safety / Governance | **PASS** | 0 | Governed-AI invariant verified; exactly 1 OPEN path, human-gated + anchored; agent cannot act |
-| 11 | Dead Code & Tech Debt | **PASS (clean)** | 0 | Zero TODO/stub; 4 inert seams correctly intentional |
-| 12 | Production Ops & Launch | **PASS w/ findings** | 0 | MED×3: operator alert webhook default-unset, no support/contact path, no backup-restore doc; witness gap |
-| 13 | Privacy & Compliance | **PASS** | 0 | Privacy cascade complete; Art.14 oversight real; LOW: audit-retention vs erasure tension (documented) |
-| 14 | IP Protection | **PASS** | 0 | Zero-dep beyond `pg`; no false ®/patent claim; MED: `ip-package-tracker.md` absent |
-| 15 | Human Position | **PASS** | 0 | Human remains decider; no false oversight claim; LOW: "cannot act" is an architectural invariant — guard it |
-| 16 | Uniformity & Completion | **PASS (clean)** | 0 | One governance spine; honest-labeling consistent; zero reachable stubs |
+- **All 17 areas PASS.** 0 BLOCKER · 0 hard-failure hits · 3 HIGH (two are the same no-CI root cause in Areas 4 & 16; the third, Area 8, is a horizontal-scale ceiling — a global cross-tenant audit lock, acceptable at current scale but not yet sharded) · 16 MED · 32 LOW.
+- **Thesis is real and load-bearing on every consequential path**, and it survived a hostile refutation pass: deny-by-default + fail-CLOSED authorize → real server-side human gate with an earned-autonomy ladder → vendor-neutral execute → recomputable, hybrid-signed (Ed25519 + ML-DSA-65), ledger-anchored evidence (anchor-or-refuse); the AI **structurally cannot act**.
+- **The prior run's single below-floor surface is now CLOSED in prod:** the public `/verify` trustless witness + in-product `/support` path are deployed and live, and the app-wide strict nonce-CSP + HSTS + frame/nosniff/referrer headers ship. `floor_surfaces_below_unaccepted` drops from 1 → **0**.
+- **Why still *limited*, not *general*:** (1) live-environment containment remains a vendor-neutral **seam** (`ProcuredSensor` throws until a client's EDR/SASE is wired) — honestly labelled "simulated," so the platform governs real actions only once a design partner connects tools; (2) three cheap pre-GA **ops guard-rails** are open (graceful shutdown, boot-time migration-drift preflight, `seed.js` prod guard); (3) **zero external witnesses yet** — the witness *path* is live and reachable by any stranger, but no real customer has consumed it. None of these is a correctness failure; all are named.
+- **What moves it to production-general:** wire ≥1 real connector for a design partner + close the 3 ops MEDs (all hours-of-work) + set `SOC_OPERATOR_ALERT_WEBHOOK` / `SOC_SUPPORT_EMAIL` in prod.
 
 ---
 
-## Thesis verification (the core)
+## Per-area results
 
-The governed-native thesis — **authorize (deny-by-default, fail-closed) → human-gate (earned-autonomy ladder) → vendor-neutral execute → recomputable + hybrid-signed + ledger-anchored evidence (anchor-or-refuse)** — is **real in code on every execution path** (single-containment `soc.js`, playbook `playbook.js`, investigation `investigator.js`), and survived direct bypass attempts by two independent evaluators:
+| # | Area | Verdict | B | H | M | L | Floor | Headline |
+|---|------|---------|---|---|---|---|-------|----------|
+| 0 | Feature Completeness & Thesis | PASS | 0 | 0 | 2 | 3 | above | Thesis real on every path; survived refutation; witness path now public |
+| 1 | Requirements & Spec Conformance | PASS | 0 | 0 | 1 | 1 | at | Every ✅ capability-map row Met + reachable; D6 🟡 honest; E6 ⛔ correct |
+| 2 | Architecture | PASS | 0 | 0 | 0 | 2 | n/a | All governed-spine invariants held under direct bypass attempts |
+| 3 | Security | PASS | 0 | 0 | 0 | 4 | at | Tenant isolation holds every route; git-history scan clean; CSP/HSTS new |
+| 4 | Automated Tests | PASS | 0 | 1 | 0 | 1 | n/a | 158 real-Postgres tests incl. new security paths; **no CI = top systemic gap** |
+| 5 | UI/UX | PASS (strong) | 0 | 0 | 1 | 2 | at | Honest framing load-bearing; gasps shown not narrated |
+| 6 | E2E Workflows / Journeys | PASS | 0 | 0 | 0 | 1 | at | Every stuck/broken state recovers to an honestly-labelled state |
+| 7 | Data Integrity | PASS | 0 | 0 | 0 | 1 | n/a | Anchor-or-refuse holds; recompute correct; prior access_log MED closed |
+| 8 | Performance | PASS (scale-bounded) | 0 | 1 | 4 | 2 | n/a | Fine at founder scale; global audit lock is the first horizontal ceiling |
+| 9 | Deployment Readiness | PASS | 0 | 0 | 4 | 3 | n/a | Container strong; ops guard-rails open (shutdown, drift, seed guard) |
+| 10 | AI Safety / Governance | PASS | 0 | 0 | 1 | 1 | above | Exactly 1 bounded AI path, human-gated + anchored; cannot act (test-guarded) |
+| 11 | Dead Code & Tech Debt | PASS | 0 | 0 | 0 | 1 | n/a | Zero reachable TODO/stub; inert seams intentional |
+| 12 | Production Ops & Launch | PASS | 0 | 0 | 1 | 4 | at | Observable, fails-closed, DR runbook concrete; witness path CLOSED |
+| 13 | Privacy & Compliance | PASS | 0 | 0 | 2 | 3 | at | Client cascade complete; **staff-PII erasure gap on analyst_invites** |
+| 14 | IP & Proprietary-Asset Protection | PASS | 0 | 0 | 0 | 1 | n/a | Only `pg` (MIT); no false ®/patent claim; tracker stale (LOW) |
+| 15 | Human Position | PASS | 0 | 0 | 0 | 1 | at | Human is decider; no false oversight; false-oversight test passes |
+| 16 | Uniformity & Completion | PASS | 0 | 1 | 0 | 1 | n/a | One governance spine; honest vocabulary consistent; no CI uniformity scan |
+| | **Total** | **17/17 PASS** | **0** | **3** | **16** | **32** | | **0 hard-failures** |
 
-- **Make the AI act** → structurally blocked: the Investigator has no sensor and no action path; its tools are read-only; its output is a recommendation that only *pre-fills* the human gate. Test-proven (`investigator.test.js`: no `action_*` event ever emits).
-- **Auto-execute a consequential action** → blocked: `AUTO_SAFE` is empty; unknown action → HELD.
-- **Double-execute one incident** → blocked: synchronous status flip + conditional-UPDATE claim (TOCTOU test proves exactly-one).
-- **Set `anchored:true` without a real ledger ack** → blocked: `raptor.js` requires `{ok:true}`.
-- **Cross-tenant read by a scoped operator** → blocked on every route (scope predicates + `?slug=`/`?institution=` guards + central path guard + RLS backstop).
-
-**Prod reverification (this run):** `/api/evidence-keys` → hybrid `ed25519` + `ml-dsa-65`, public keys only, no private-key leak; `pqc: ml-dsa-65` (PQC live in prod on `node:24-slim`); app role `veriark_soc_app` non-bypassing; `/healthz` live:true.
-
----
-
-## SAPIENT Floor Assessment
-
-**Competitors (the floor):** MDR/MSSP (Arctic Wolf, Expel, Red Canary), SOAR (Cortex XSOAR, Splunk SOAR), ITDR (standalone), CTEM/ASM (Tenable, Qualys, XM Cyber).
-
-| Surface | Floor (what competitors do) | Product position | Below/At/Above | Tradeoff named? |
-|---|---|---|---|---|
-| Governed incident response | Alert + guided/manual response; little gating | Deny-by-default authorize → human-gate → anchored proof | **Above** | — |
-| Evidence / provenance | Opaque; "asked for logs, got none" (MDR complaint) | Recomputable SHA-256 + hybrid PQ signature + ledger anchor, offline-verifiable | **Above** | — |
-| Agentic triage | Emerging "AI SOC analyst", often ungoverned | AI investigates under the gate; structurally cannot act; reasoning signed | **Above** | Model calibration unchanged (contained) |
-| SOAR playbooks | Mature libraries + custom authoring | Versioned governed library; custom-authoring deferred | **At** | Deferred, named |
-| ITDR | Dedicated behavioral/UEBA tools | Identity plane first-class; deterministic correlation (not UEBA) | **At** | "not behavioural ML" named |
-| CTEM/ASM | Full scanners + validation/BAS | Consume scanner output; live-incident-correlated prioritization | **At (differentiated)** | "consume-not-scan"; validation = correlation, named |
-| Operator console UX | Mature SOC consoles | Clean, honest, USER-GRADE; masthead density for a true newcomer | **At** | Density MED, mitigated by hero |
-| Onboarding | Vendor-run | Self-serve lead wizard | **At** | — |
-| Support / external witness | Support portals, public demos, status pages | **No in-product support path; differentiator not publicly witnessable** | **Below** | Named below — gates general launch |
-
-**Excellence floor (III-B):** clears it on every differentiating surface (governed response, provable evidence, agentic-under-gate). The two at-floor-or-below surfaces are **support/witness** (below — the one surface that gates general launch) and **SOAR custom-authoring / CTEM validation** (at-floor, tradeoffs named and accepted).
+*(The two HIGH in Areas 4 & 16 are the same root cause — no CI — counted once per area. Area 8's HIGH is a scale ceiling — a global cross-tenant audit lock, not a current defect.)*
 
 ---
 
-## SAPIENT Target Assessment (Astonishment)
+## Area detail (evidence-bound)
 
-| Differentiating surface | Intended gasp | Delivered? | Shown or narrated? | Witnessed? | Gap to astonishment |
-|---|---|---|---|---|---|
-| Governed human gate | "nothing has run — a human must approve, recorded before the action" | **gasp** | **Shown** (the gate is the screen) | operator only | public reach |
-| AI investigation replay | "watch the AI read the evidence, then it *can't* act" | **gasp** | **Shown** (step-by-step reveal) | operator only | public reach |
-| Post-quantum signed evidence | "this proof can't be forged, even by a quantum computer — verify it yourself" | **gasp** | **Shown** (badge + offline keys) | operator; keys public but **no in-browser verifier in this repo** | ship a client-side verifier |
-| Exposure under active attack | "the #1 fix is the CVE that's being exploited *right now*" | **gasp** | **Shown** (red banner → governed remediation) | operator only | public reach |
+### Area 0 — Feature Completeness & Thesis — PASS (above floor)
+Governed spine verified real in code on every consequential path and confirmed under a hostile refutation pass: deny-by-default fail-CLOSED authorize (`soc.js:64-88`, `raptor.js:37-41,69-72`), anchor-before-containment (`soc.js:106-118`, `playbook.js:61-68`), earned-autonomy ladder server-side (`auth.js:47-56`, `server.js:1454-1456`), approver≠QA (`auth.js:65-71`), exactly-once claim (`store.js:205-212`), recomputable evidence + hybrid PQ signing (`evidence.js`, `crypto.js:68-86`), AI cannot act (`investigator.js:32`, read-only tools). Category failure-mode teardown done against the current market. All four gasps shown not narrated; the public witness gap is substantially closed.
+- **MED-0.1** — capability-map/training E5 text says active-threat exposure "floats to #1"; code (`ctem.js:39-45`) sorts by linear risk and does **not** guarantee #1 over a higher-criticality KEV. Code is *more honest*; fix the words. (honesty-in-claims)
+- **MED-0.2** — "AI cannot act" must stay framed **architectural** (no sensor wired), not "structurally impossible" in any outbound copy. (defensible-claims)
+- **LOW-0.3** `src/training.js:1` header says "two modules"; three export. · **LOW-0.4** D6 in-browser ML-DSA is WASM-pending (honestly labelled). · **LOW-0.5** Estalon/Entente lanes are honest "Connecting" seams, no shared client identity yet.
 
-**Product-whole Target verdict: `astonishes` on the operator surface — but `real-but-invisible` to the outside world.** All four core gasps are genuinely **shown, not narrated**, to an authenticated operator. The **witness gap** is the Target finding: a stranger can reach only `/trust` (honest narration) and `/api/evidence-keys` (public keys, but no shipped browser verifier in *this* repo — the portfolio's public trustless-verify WASM demo lives on the Raptor *site* repo, not here). **To make the magic land for an outside evaluator/prospect, the differentiator needs a public, drive-it witness path** (a public tamper/verify demo + a landing that shows, not tells). Aimed-at, not gated — but it is the highest-leverage Target investment.
+### Area 1 — Spec Conformance — PASS
+Every capability-map row graded from real code: all ✅ rows Met + reachable; D6 correctly 🟡 (classical+hash in-browser, PQ offline); E6 billing correctly ⛔ (Raptor governs spend upstream). Prior bypass regressions reconfirmed fixed (`?slug=`/`?institution=`; `engines.node>=24.6`).
+- **MED-1.1** — E5 "#1" wording drift (same root as MED-0.1): fix map E5 row to match the more-honest code. · **LOW-1.2** — append-only immutability is a **prod-provisioning** property (`scripts/prod-db-setup.sql`), not a migration property; a dev/superuser DB is mutable and no test proves the REVOKE — re-verify `prod-db-setup.sql` was re-run after migration 020 (`training_completions` REVOKE is new).
+
+### Area 2 — Architecture — PASS
+No circular deps (server.js is the composition root; leaves don't import it). Every invariant held under direct bypass attempts. Deny-all default gate (`server.js:985-987`) makes a future route authed-by-default. Two session classes fully separated (`vsoc_session`/`vsoc_client`, distinct tables + resolvers). 3 files >500 LOC are cohesive, not coupling risks.
+- **LOW** guard-in-caller coupling (`update()`/`setStatus()` carry no status predicate; exactly-once depends on the caller flipping status first — the test suite is the guard). · **LOW** model-id currency (verify `SOC_AGENT_MODEL` default next deploy).
+
+### Area 3 — Security — PASS
+Tenant isolation holds on every route including all new surfaces; every query parameterized; XSS `esc()` consistent across all 9 HTML-emitting files; SSRF guard blocks private/loopback/link-local/CGNAT/169.254.169.254; path-traversal guarded; scrypt + timingSafeEqual + 256-bit hashed session tokens. Invite flow sound: 256-bit token hashed at rest, in body+fragment (never the URL path → never logged), atomic single-use `FOR UPDATE` with no-overwrite, lead-gated create/revoke, uniform non-enumerating errors. App-wide strict **nonce CSP** (no `unsafe-inline`) + HSTS + frame/nosniff/referrer — a genuine XSS backstop. **Git-history secret scan CLOSED CLEAN this run** (gitleaks: 70 commits, no leaks; only env-var *names* in docs, never values). Prior `access_log`-immutability MED fully closed.
+- **LOW** error-sanitization (`server.js:1732` returns `e.message` on the catch-all 500 — map to a generic message, log detail server-side). · **LOW** SSRF DNS-rebind TOCTOU (resolve-then-pin). · **LOW** single-process throttles reset on redeploy. · **LOW** RLS migration comments say "RLS unenforced (superuser)," contradicting the non-bypassing prod role — update the comments (honest-labeling).
+
+### Area 4 — Automated Tests — PASS
+158 `test()` calls across 21 real-Postgres test files; thesis-critical paths encoded (fail-closed, anchor-or-refuse, exactly-once, agent-cannot-act, invite single-use/expiry/no-overwrite/scope, completion idempotency).
+- **HIGH-4.1 — NO CI.** No `.github/workflows`; the 158-test suite runs only manually against a live PG. This is the single biggest systemic gap — a regression can reach prod unchallenged. **Fix: GitHub Actions with a `postgres` service container running `npm test` on push/PR.** · **LOW-4.2** per-file live-PG dependency (tests assume a reachable DB).
+
+### Area 5 — UI/UX — PASS (strong)
+Honest framing pervasive and load-bearing; 5E human sovereignty met; gasps shown not narrated; the prior Target gap is closed (public `/verify` break-it + `/home` live-fingerprint).
+- **MED-5B-M1** operator masthead density (~11 buttons) — operator-only, mitigated; carried. · **LOW-5A-L1** knowledge-check `.feedback` lacks `aria-live` (`training-core.js:~43` → add `aria-live="polite"`). · **LOW-5A-L2** `--faint` #8a94a4 ~2.9:1 contrast, confined to decorative text.
+
+### Area 6 — E2E Workflows / Journeys — PASS
+Every stuck/broken state (stuck approving, anchor failure, Raptor/DB/Anthropic down) recovers to an honestly-labelled state; no dead-ends. Invite→accept→onboard and client-portal journeys complete.
+- **LOW** (carried) recovery states honest; no new findings.
+
+### Area 7 — Data Integrity — PASS
+Anchor-or-refuse holds; SHA-256 recompute after round-trip correct; no false `anchored`. Append-only REVOKEs on case_notes/investigations/access_log/**training_completions** in prod. Atomic invite accept; hash-chained audit.
+- **LOW-7.1** `incidents.approver_analyst_id` has no `ON DELETE` (→ RESTRICT) and blocks analyst delete — fix to `ON DELETE SET NULL`.
+
+### Area 8 — Performance — PASS (scale-bounded)
+Sound and defensively capped at founder scale; horizontal ceilings are real and mostly honestly named.
+- **HIGH-8.1 (scale ceiling, not a defect at current scale)** — a global audit advisory lock serializes ALL audited writes platform-wide (`store.js:537`, single literal key, not tenant-scoped). Chain-integrity *does* require serial append — but only **within one chain**; the **global (vs per-tenant) key** collapses every tenant onto one lock, which is a **scale shortcut, not a design necessity** (the fix is exactly "shard per-tenant or batch appends"). First horizontal-scale ceiling; not a blocker at operating scale.
+- **MED** `/api/portal/program`+`/incidents` do per-incident dual-signature verify over an **un-LIMITed** query (`server.js:918-978` / `store.js:442`) — add LIMIT/keyset + verify lazily. · **MED** synchronous multi-turn AI investigation, per-call 60s timeout with **no total-run cap** (`reasoner.js:170-205`) — add a wall-clock deadline + async job/poll. · **MED** no JSONB/GIN index on `events.data`; `searchEvents` leading-wildcard `ILIKE` (page-bounded). · **MED** no performance budget / load test / observed p95 — the sunset triggers (p95>20s) are unmeasurable; wire a rolling latency capture. · **LOW** un-pruned login-throttle Map (`server.js:661`). · **LOW** per-request CSP nonce + no HTML cache (negligible).
+
+### Area 9 — Deployment Readiness — PASS
+Dockerfile strong: `node:24-slim`, non-root, HEALTHCHECK, `npm ci --omit=dev`, `HOST=0.0.0.0`, `.dockerignore` excludes `.env*`/`.git`. `/healthz` DB-probing + non-leaking. Logging Railway-native/low-volume, no secret leakage. Bootstrap via CLI + create-if-absent env.
+- **MED (NEW)** — **no graceful shutdown anywhere** (no SIGTERM/SIGINT/`server.close`/pool drain; `db.close()` defined, never called by the server). Railway SIGTERM hard-kills in-flight requests; recovery rests on the 120s reapers + idempotency. Fix: ~15-line signal handler. · **MED** — **manual-migration drift UNGUARDED** under `SOC_SKIP_MIGRATE=1`: a schema-behind prod boots 200-OK and fails only at first query, leaking raw `pg` error to the client. Fix: boot preflight comparing `migrations/` ↔ `schema_migrations`, refuse/loud-503 if behind; stop returning raw `e.message`. · **MED (NEW)** — `bin/seed.js` has **no NODE_ENV guard** (hardcoded demo password; prod-injection prevented by docs only). Fix: one-line prod refusal. · **MED** `.env.example` parity gap (~22 code-read vars undocumented incl. `SOC_ALLOW_PRIVATE_WEBHOOKS`, `BOOTSTRAP_OPERATOR_*`; **and `.env.example` still lists the invalid `claude-sonnet-5-6`** while code default is the correct `claude-sonnet-4-6`). · **LOW** model-id default lags example · **LOW** no fail-fast env validation · **LOW** forward-only migrations, no rollback runbook.
+
+### Area 10 — AI Safety / Governance — PASS (above floor)
+Deliberation floor CONFORMING: the one AI path (Investigator) routes through `gov.authorize("soc.investigate")` first, deny-by-default **fail-closed**; the reasoner is a bounded, validated tool-use loop (hard stop `budget+2`, terminal `submit_assessment`, every field clamped/enum-checked) — not single-shot. Agentic §6 hard failure NOT present and **test-guarded** (`investigator.test.js:57-74` asserts only `investigation_*`, never `action_*`). Prompt-injection worst case = a misleading recommendation a human reviews; no eval/child_process. Per-operator rate-limit on the investigation route; `ratelimit.js prune()` now wired. Model id `claude-sonnet-4-6` was web-checked current by the Area-10 evaluator this run (the `claude-sonnet-5-6` string still in `.env.example` is stale — Area 9 LOW); NEEDS-RETRIEVAL on any future deploy to re-confirm against the then-current Anthropic model list.
+- **MED** — no standalone **Product Intelligence Manifest** artifact (the addendum calls for a bounded-vs-open AI-path classification). Fix: add `docs/verification/ai-path-manifest.md` classifying every AI path (today: one — B7, BOUNDED). · **LOW** no retry/backoff on the Anthropic call (transient 5xx → honest `failed`, fail-safe).
+
+### Area 11 — Dead Code & Tech Debt — PASS
+Zero reachable TODO/stub; the 4 inert seams (ProcuredSensor, intel provider, Estalon/Entente lanes) are intentional and honestly labelled.
+- **LOW** a few unused catalogue exports (housekeeping).
+
+### Area 12 — Production Ops & Launch — PASS
+Honest boot banner reports every subsystem state; `/healthz` DB-probing; fail-closed on Raptor/DB/Anthropic down; deduped SLA alerting + auto-escalation; concrete DR runbook with chain-verify-on-restore. Staff operate nearly everything from the UI (lead-gated, audited). **Witness path CLOSED & deployed:** `/verify` is a real in-browser verifier (SHA-256 recompute + Ed25519 verify + break-it panel proving the signature is unforgeable), `/home` shows the gasp, `/support` + `/trust` public. No real external witnesses yet — witness *adoption* is the business gate.
+- **MED (carried)** operator alert webhook default-unset (`server.js:88`) — if unset in prod, SLA breaches/escalations record `skipped` and fire no outbound alert. Confirm `SOC_OPERATOR_ALERT_WEBHOOK` set in Railway + make an unset webhook a loud boot WARNING. · **LOW** token-rotation + institution-offboarding CLI/API-only (surface in console for compromise response) · **LOW** `training.js:1` "two modules" nit · **LOW** no uptime SLO · **LOW** no Prometheus/OTel scrape endpoint.
+
+### Area 13 — Privacy & Compliance — PASS
+Client tenant-offboard cascade COMPLETE (FK `ON DELETE CASCADE` across every tenant table; `access_log` intentionally retained for audit integrity). Retention purge wired + called on boot + hourly. Logging hygiene good. Invite PII hashed/fragment-carried, lifecycle audited. EU AI Act Art.14 oversight present + anchored (not a miss — only a named-receipt artifact is absent). Compliance framing honest ("evidence for," not certification).
+- **MED** — residency (Ghana/US) is **contractual, not geo-enforced in code** — state the boundary on `/trust` + confirm the Railway/Postgres region matches the DPA. · **MED** — **staff-PII erasure gap:** `analyst_invites` retains invitee/inviter PII with no erasure path (never deleted; `accepted_analyst_id`→SET NULL only). Client cascade is complete; the *staff* identity cascade has a gap. Fix: staff-offboard purge/redact or TTL of non-pending invites + a documented staff-PII retention window. **Escalates to HIGH the moment the product makes an outbound GDPR/DPA erasure-rights claim** (on `/trust` or in a contract), since there is currently no erasure path for this data-subject class. · **LOW** staff/client identifiers persist in `access_log.detail` with the chain (document it) · **LOW** no formally-labelled Art.14 oversight-receipt artifact (substance exists) · **LOW** `training-analyst.html:168` compliance string lacks the server-side honesty qualifier.
+
+### Area 14 — IP & Proprietary-Asset Protection — PASS
+Only runtime dep is `pg ^8.13.0` (MIT); no devDeps block; Node stdlib + system fonts only; zero CDN/external-script/eval runtime surface. No false ®/™/patent/certified claim (only an honest disavowal of "court-admissible"). Client-side code discloses only advertised behavior + commodity public crypto; no novel method foreclosed. New training content teaches only public standards.
+- **LOW** `ip-package-tracker.md` stale (as-of 2026-12-31) — add the training + analyst-invite surfaces.
+
+### Area 15 — Human Position — PASS
+Human is elevated and served, not displaced: AI confined to read-only investigation; analyst owns every consequential decision. Three-part false-oversight test (theater / reliance / falseness) PASSES on the containment path — the gate is the mechanism (refuses to act if it can't anchor, reverts to HELD), `AUTO_SAFE` is empty, the approver is a real session-authenticated human role-gated by severity, and a decline is first-class and recorded.
+- **LOW (carried, re-affirmed)** "cannot act" is an architectural invariant, **now test-guarded** (`investigator.test.js:57-74`) — keep the test as the tripwire for any future sensor-wiring.
+
+### Area 16 — Uniformity & Completion — PASS
+One governance spine (not three); honest-labeling vocabulary consistent; zero reachable TODO/stub.
+- **HIGH (= the no-CI root, Area 4)** — **no uniformity scan in CI** (MED-16.2): no automated check that the honest-labeling/vocabulary discipline holds across new files. Fold into the same GitHub Actions fix. · **LOW-16.1** stale `training.js:1` comment (same as 0.3/12).
 
 ---
 
-## Findings by severity
+## SAPIENT FLOOR ASSESSMENT — per user-visible surface vs. the competitive floor
 
-**Blocker / High: NONE.**
+The floor: would the finest practitioner in the category consider this surface shippable? Competitors above set the bar.
 
-**Medium (founder-adjudicated; none below-floor-unaccepted except the witness/support surface):**
-1. **Audit `access_log` is detection-only** — no `REVOKE` on it (unlike `case_notes`/`investigations`), so the app role *could* mutate audit rows; tampering is *detected* (hash-chain + external Raptor checkpoint) but not *prevented*. Honestly framed in code/trust-floor. → **Folded this run:** `REVOKE UPDATE, DELETE ON access_log` added to `prod-db-setup.sql` + applied in prod (tamper-*proof* now matches the other two).
-2. **Ephemeral demo signing key in prod** — was `ephemeral:true`; signatures couldn't verify across reboots. → **RESOLVED 2026-12-31:** a durable Ed25519 + ML-DSA-65 keypair was provisioned into Railway (`VERIARK_SIGNING_*`, private keys never surfaced — set via `--set-from-stdin`) and activated; verified live: `/api/evidence-keys` now `ephemeral:false`, keyId `fffb3324312d8b90`, boot log `… key fffb3324312d8b90 (provisioned)`. Residual: **(a) Backup — DONE 2026-12-31:** the private keys are mirrored off-Railway to the founder's macOS login Keychain (account `veriark-soc`), independently verified — the Keychain copies reconstruct to SPKI 44 B (Ed25519) + 1974 B (ML-DSA-65) and recompute to keyId `fffb3324312d8b90` (prod). ML-DSA is stored in compact FIPS-204 seed form. **Off-site copies:** an AES-256-CBC/PBKDF2(600k) encrypted bundle of both private keys sits in a **private** GitHub repo `veriark-signing-key-backup`; recovery was proven end-to-end (clone → decrypt → recompute keyId `fffb3324312d8b90`). *Honest DR posture (per independent review):* there are currently **two** recovery paths that survive loss of the founder's machine — Railway (primary, raw keys) and the encrypted cloud repo — and the cloud repo only counts **once its passphrase is escrowed off-machine** (today the passphrase lives in the founder's Keychain, i.e. on the same machine as the raw-key copy; until escrow, the cloud ciphertext is gated by that machine or by Railway). **Open founder action:** escrow the backup passphrase off-machine (password manager / sealed copy), OR move the raw keys into a named secret manager (1Password/AWS/GCP) for a genuinely independent third store. Integrity is enforced at restore via keyId recompute (CBC is unauthenticated; `age` is the noted upgrade). The backup is bound to keyId `fffb3324312d8b90` and goes stale on rotation — rotation/revocation runbook lives in the backup repo README. **(b)** the root was generated by an automated process — regenerate on a trusted machine/HSM before large-scale external reliance if a hardware-backed root is required.
-3. **Operator alert webhook default-unset** — if `SOC_OPERATOR_ALERT_WEBHOOK` is unset in prod, operator-team SLA breaches go unwitnessed (distinct from the founder-level ntfy channel). → **Verify set in Railway.**
-4. **No in-product support/contact path** + **no documented/tested backup-restore** for the evidence DB. → **Folded:** backup-restore runbook added to `PRODUCTION.md`; support path is a founder decision (add a contact to `/trust`).
-5. **`ip-package-tracker.md` absent** (gauntlet-expected artifact). → **Folded:** created `docs/verification/ip-package-tracker.md`.
-6. **Masthead density (UI)** — 10 equally-weighted operator buttons; first-paint load for a true newcomer, mitigated by the orienting empty-state hero. → Accept or add a coachmark/secondary-tools grouping.
-7. **Performance scale ceilings** — un-indexed `data->>` detection/search scans; synchronous ~11–30s investigations; in-memory per-process rate limiter. Fine at founder scale; first to bite horizontally. Named in the risk ledger.
-8. **Witness gap (Target)** — the differentiator is not publicly witnessable (see Target assessment). Highest-leverage Target investment.
+| Surface | Floor position | Evidence / note |
+|---|---|---|
+| Operator console (triage, incident, approve-gate, investigation) | **at** | Matches incumbent SOC-console capability; the governed gate + anchored evidence are *above* — the differentiator. Masthead density (MED) is the only polish item. |
+| Client Security Program portal (Detect live · Fix/Comply honest seams) | **at** | Single unified surface; Detect lane live, other lanes honestly "Connecting." Honest framing is load-bearing, not a gap. |
+| Public `/verify` trustless witness | **above** | No incumbent **we benchmarked** surfaces this publicly — a stranger recomputes + verifies a signed+anchored evidence sample in their own browser with a break-it panel. (A universal negative over competitors' full product surfaces is a market claim, not code-provable — **NEEDS-RETRIEVAL** to assert absolutely.) Differentiating. |
+| Marketing `/home` (live-fingerprint gasp) | **at/above** | Executable SHA-256-breaks-on-one-char demo above the fold — shown, not narrated. |
+| Training (customer · analyst · new-hire onboarding) | **at** | Interactive, gated, audit-backed completion records; teaches the honesty discipline itself. |
+| Analyst-invitation flow | **at** | Matches best-practice invite security (256-bit hashed token, fragment-carried, single-use atomic). |
+| `/trust` + `/support` | **at** | In-product support path + honest trust-floor disclosures; prior below-floor support gap closed. |
+| Live-environment **response/containment** | **accepted seam** | The containment controls ARE user-visible, but the connector throws until a client wires real tools and every such action is honestly labelled "simulated" — so it is **user-visible-but-accepted**, not below-floor (the honest label is load-bearing). Founder-accepted; the reason the verdict is *limited* not *general*. |
 
-**Low:**
-- `engines.node ">=20"` looser than E3's Node ≥24.6 requirement → **Folded:** tightened to `>=24.6`.
-- `ratelimit.js prune()` defined but never called (unbounded Map growth) → **Folded:** wired into the limiter.
-- "It cannot act" is an **architectural** invariant (no sensor wired), not type-enforced — guard it so a future wiring can't silently falsify the public claim. → Noted; the gauntlet's bypass-tests are the guard.
-- Login throttle + rate limiter are single-process (reset on redeploy/multi-instance); SSRF DNS-rebind TOCTOU window (low real risk, lead-set URL); `--faint` contrast borderline; queue rows are `role=button` divs; audit-retention vs right-to-erasure tension (documented, defensible).
+**`floor_surfaces_below_unaccepted` = 0.** No user-visible surface sits below the floor unaccepted. (GATE B clear.)
 
----
+## SAPIENT TARGET ASSESSMENT — does each differentiating surface astonish?
 
-## Hard-failure checklist (universal + product-specific) — all CLEAR
+Target is aimed-at, not gated-on — but a differentiating surface that reaches only the floor is a recorded miss.
 
-Silent data corruption (no — tamper breaks recompute) · committed secrets (no — gitleaks clean) · unauthenticated write (no) · thesis failure (no) · no recovery for critical data (recovers; MED on backup *docs*) · no tenant isolation (proven on every route) · payment/access mismatch (n/a) · unobservable critical failure (healthz + boot-log + deduped alerts) · irreversible destructive action w/o safeguard (offboard = strong-confirm + anchor-before-delete) · founder-only operational dependency (no *run* dependency; provisioning gates only) · first-timer can't understand core workflow (no — hero + inline narration) · **AI acts without the gate (NO — structural)** · **false human-oversight claim (NO — gate is consequential, Art.14)** · **cross-tenant read (NO)** · **false `anchored` / undetected tamper (NO)** · third-party IP unlicensed / false IP claim (no).
+| Differentiating surface | The 30-sec gasp | Shown (not narrated)? | Witnessed? |
+|---|---|---|---|
+| Governed human gate | "The AI proposes; it physically cannot execute — the human's click is load-bearing, and the refusal to act without an anchor is visible." | ✅ shown (the gate IS the screen; reverts to HELD on anchor failure) | operator |
+| AI-investigation replay | "It reads, reasons across turns, returns a verdict — then stops at the gate. You watch it *not* act." | ✅ shown (reads→verdict→seal, no action path) | operator |
+| Post-quantum evidence | "This receipt is signed with a FIPS-204 PQC algorithm and verifiable offline, today." | ✅ shown (PQ badge + offline keys) | operator + offline |
+| Exposure under active attack | "A medium exposure jumps priority the instant it's being exploited — and shows *why*." | ✅ shown (CTEM score with rationale) | operator |
+| **Public `/verify` (the breakthrough)** | "Paste the evidence, tamper one byte, watch integrity break — and even after you re-hash it, the signature *still* won't verify. You didn't trust us; you checked." | ✅ shown (client-side recompute + Ed25519 + break-it) | **witnessable — live in prod, 0 external consumers yet** |
 
----
-
-## Known accepted risks (founder-adjudicated)
-
-- Response/scanner/IdP connectors are **inert vendor-neutral seams** (MockSensor/ProcuredSensor) until a client's tools are wired — honestly labelled "simulated" everywhere.
-- Deterministic correlation, **not** UEBA/ML; CTEM "validation" = live-incident correlation, **not** pen-test/BAS — both named, not claimed.
-- Single-process ops (rate limiter, grouping) and un-indexed scans — fine at founder scale; horizontal scale is the documented sunset.
-- The governance **wedge is copyable** — not yet a moat (the product's own honesty); the gate is adoption/evidence.
+**Target verdict: astonishes (build); witness = path, not evidence.** All gasps delivered and shown. `witnessed: path` is the schema's **middle** state = *a live, reachable witness path* — it is **NOT** a claim that anyone has witnessed it: **zero external parties have consumed `/verify`** (adoption is the business gate, not a build gap). It is witness**able**, not yet witness**ed**; the value advances to `evidence` only when a real external party verifies a real receipt. Remaining build increment for full public parity: in-browser ML-DSA-65 verification via self-hosted WASM (PQC is present + offline-verifiable today).
 
 ---
 
-## Path to `production-ready for general signup`
+## Hard-failure checklist — ALL CLEAR
 
-1. ~~Provision stable `VERIARK_SIGNING_*` keys~~ ✅ **DONE 2026-12-31** — stable identity `fffb3324312d8b90` live (`ephemeral:false`); ~~export the private keys to a backup secret store~~ ✅ **DONE 2026-12-31** — mirrored to the founder's macOS Keychain, verified same keyId.
-2. Confirm `SOC_OPERATOR_ALERT_WEBHOOK` is set in prod; document the backup-restore drill (runbook added).
-3. Add an in-product support/contact path.
-4. **Ship the external witness path** — a public, drive-it tamper/verify demo (the Target's highest-leverage move).
-5. Onboard the first real design partner(s) — the true gating constraint.
-
-Items 1–3 are hours of work; 4 is the differentiating Target investment; 5 is the business constraint the product has always named.
+| Condition | Result | Evidence |
+|---|---|---|
+| Silent data corruption / false `anchored` | CLEAR | tamper breaks recompute; prod sets `anchored` only on a real `{ok:true}` ack |
+| Unauthenticated write path | CLEAR | deny-all default gate (`server.js:985-987`) |
+| Cross-tenant read by scoped operator/client | CLEAR | SQL `institution_id` predicates real on every scoped route; `?slug=` bypass fixed |
+| AI acts without the gate | CLEAR | structural (no sensor) + test-guarded (`investigator.test.js:57-74`) |
+| False human-oversight claim | CLEAR | gate is server-side, consequential, fail-closed; declines recorded (Art.14 substance) |
+| Undetected tamper / audit mutation in prod | CLEAR | hash-chain + `/api/audit/verify`; REVOKE on all 4 sensitive tables in prod |
+| Committed secrets | CLEAR | gitleaks 70 commits clean (working tree + history); `.env` gitignored |
+| Third-party IP unlicensed / false IP claim | CLEAR | only `pg` (MIT); honest disavowal, no ®/patent claim |
+| Unbounded query / connection leak taking prod down at scale | CLEAR | no leak; un-LIMITed portal list is page-bounded-by-use at founder scale (MED to harden) |
 
 ---
 
-*Structured twin: `docs/verification/gauntlet-result.json` (schema `gauntlet-result/v1`). This prose report is authoritative.*
+## Launch recommendation
+
+**Ship for controlled managed-SOC delivery (production-limited) now.** The platform is engineering-sound, gauntlet-clean, and the differentiator is publicly witnessable. The limiting factors are all named and none is a correctness failure:
+
+1. **Connector reality** — response is governed over a vendor-neutral seam until a design partner's EDR/SASE is wired. This is the structural reason it is "limited": it governs *simulated* containment until tools connect.
+2. **Pre-GA ops hardening (cheap, do first)** — the three Area-9 MEDs: graceful-shutdown handler, boot-time migration-drift preflight (+ stop leaking raw `pg` errors), `seed.js` prod guard. Plus set `SOC_OPERATOR_ALERT_WEBHOOK` + `SOC_SUPPORT_EMAIL` in Railway.
+3. **Close the systemic test gap BEFORE first external delivery — a hard gate, not a post-launch priority.** For a product sold on *provable trust*, shipping with no automated gate that stops a governance-spine regression from reaching prod is itself below the bar. Stand up CI (GitHub Actions + `postgres` service container) so the 158-test suite + a uniformity scan run on every push, and land it in the half-day before the first controlled delivery. Resolves the two no-CI HIGH findings (Areas 4 & 16).
+4. **Staff-PII erasure path** (Area 13 MED) before onboarding real staff at scale.
+
+**To production-general:** (2)+(3)+(4) closed + ≥1 real connector wired for a live design partner + first external witness consuming `/verify`.
+
+---
+
+## Prioritized fix ledger (all hours-of-work unless noted)
+
+| Pri | Fix | Area | Effort |
+|---|---|---|---|
+| 1 | CI: GitHub Actions + postgres service running `npm test` + uniformity scan on push/PR | 4, 16 | ~half-day |
+| 2 | Boot migration-drift preflight (refuse/503 if `schema_migrations` behind `migrations/`) + stop returning raw `e.message` to clients | 9, 3 | ~2h |
+| 3 | SIGTERM/SIGINT graceful-shutdown handler (stop accepting → drain → `db.close()`) | 9 | ~15 LOC |
+| 4 | `seed.js` NODE_ENV prod-refusal guard | 9 | 1 LOC |
+| 5 | Staff-offboard erasure/TTL for `analyst_invites` + documented staff-PII retention | 13 | ~2h |
+| 6 | Fix capability-map/training E5 "#1" wording to match code; `approver_analyst_id` → `ON DELETE SET NULL` | 0, 1, 7 | ~1h |
+| 7 | `.env.example` parity (+ fix stale `claude-sonnet-5-6` → `-4-6`); RLS migration comments; `training.js:1` comment | 9, 3, 12 | ~1h |
+| 8 | LIMIT/keyset on portal incident lists + lazy signature verify; AI total-run wall-clock deadline | 8 | ~3h |
+| 9 | `aria-live` on knowledge-check feedback; confirm `SOC_OPERATOR_ALERT_WEBHOOK`/`SOC_SUPPORT_EMAIL` in prod | 5, 12 | ~1h |
+| 10 | `docs/verification/ai-path-manifest.md`; refresh `ip-package-tracker.md` | 10, 14 | ~1h |
+
+---
+
+## Corrections to the prior report (`cfb1ca1`)
+
+1. **Below-floor surface CLOSED in prod** — `/verify` + `/support` + app-wide CSP/HSTS are deployed and live (prior run had them built-not-deployed). `floor_surfaces_below_unaccepted` 1 → 0.
+2. **Audit lock re-scoped** — prior called it a generic "single-process" note; it is specifically a **global cross-tenant serialization point** (`store.js:537`), raised to HIGH-at-scale (a scale shortcut — global vs per-tenant lock key — not a current defect; not a blocker).
+3. **Two NEW Area-9 MEDs** the prior clean-PASS missed: no graceful shutdown; `seed.js` no prod guard.
+4. **Git-history secret scan now CLOSED** (prior + this run's sandboxed evaluator couldn't run git; main-loop ran gitleaks over 70 commits — clean).
+5. **`ratelimit.js prune()` confirmed wired**; a *separate* login-throttle Map remains un-pruned (new LOW).
+6. **Art.14 "miss" rejected** — the anchored, non-bypassable human approval/decline IS Art.14 oversight in substance; only a named receipt artifact is absent (LOW).
+7. **Test count** 144 → **158** (new invite + completion security tests).
+8. **Prod-runtime facts** (signing key `fffb3324312d8b90` non-ephemeral, PQC live, non-bypassing role) were verified in the prior run; this run graded the static tree + live headers/routes — re-curl those endpoints on the next deploy to refresh.
+
+---
+
+## Adversarial review of this report (independent refutation pass)
+
+An independent reviewer was tasked to BREAK this synthesis (arithmetic, verdict defensibility, floor/target integrity, omissions, over-confident external claims). Per-claim verdict and what was folded:
+
+- **Arithmetic — SURVIVES.** All 17 per-area H/M/L rows sum exactly to the Total (3/16/32); every JSON `severity_counts` matches its prose row; verdict bullet matches. No miscount. (Folded: added a machine-readable `severity_rollup` to the JSON twin, which previously forced a consumer to re-sum 17 objects.)
+- **Verdict `production-limited` — SURVIVES.** Holding at "limited" with `floor_surfaces=0` is not having-it-both-ways: floor measures user-visible-surface quality; limited-vs-general is gated on the containment seam + ops MEDs + zero adoption (orthogonal axes).
+- **"3 HIGH but all PASS" — SURVIVES.** HIGH ≠ hard-failure in the severity model; coherent.
+- **Area-8 "correct-by-design" — OVERSTATED → FIXED.** The *global cross-tenant* lock key is a scale shortcut, not a design necessity (only intra-chain serialization is necessary). Relabelled.
+- **Containment seam "not a user-visible surface" — OVERSTATED → FIXED.** It IS user-visible; reclassified "user-visible-but-accepted (honest-labelled simulated)." Count unchanged (0 unaccepted).
+- **`witnessed: path` — reviewer said downgrade to `none`; REJECTED on the merits, note SHARPENED.** The schema is a tri-state; `path` = live reachable path (strictly stronger than the prior run's built-not-deployed), `none` = no path at all (false). Every note now states plainly: witness**able**, not witness**ed** — zero external consumers.
+- **"No incumbent does this" — OVERSTATED → FIXED.** A universal negative over competitors' full surfaces isn't code-provable; softened to "no incumbent we benchmarked" + NEEDS-RETRIEVAL.
+- **Staff-PII MED (Area 13) — FIXED.** Now flagged to escalate to HIGH on any outbound GDPR/DPA erasure claim.
+- **CI sequencing — FIXED.** Moved from post-launch priority-1 to a hard gate BEFORE first external delivery (provable-trust product should not ship without a regression gate).
+- **Completeness of the synthesis vs. the 6 evaluator outputs — NEEDS-RETRIEVAL** (the raw evaluator transcripts are outside the repo; synthesis is internally consistent but self-certifying on "nothing dropped").
+
+**Review verdict: SHIP-WITH-FIXES → fixes folded.** The load-bearing verdict (`production-limited`, 0 hard-failures) stands; the corrections were framing/honesty hedges, not a change to the finding set.
+
+---
+
+*Report generated by the 17-area Verification Gauntlet. Prose is authoritative; `gauntlet-result.json` is its machine-readable twin. Independent adversarial refutation pass run and folded (see above).*
