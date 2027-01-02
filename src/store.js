@@ -939,6 +939,12 @@ export class IncidentStore {
       "SELECT username, display_name, role FROM analyst_invites WHERE token_hash=$1 AND status='pending' AND expires_at > now()",
       [tokenHash])).rows[0] || null;
   }
+  // True if a still-valid (pending + unexpired) invite already exists for this username — so we don't
+  // issue two live links for the same person (item-9 correctness fix; the first redeemed would win).
+  async hasValidPendingInvite(username) {
+    return !!(await this.db.query(
+      "SELECT 1 FROM analyst_invites WHERE username=$1 AND status='pending' AND expires_at > now()", [username])).rows[0];
+  }
   // Atomically redeem an invite: lock + validate (pending + unexpired), STRICT-create the analyst at the
   // invited role (never overwrite an existing username), apply scopes, mark accepted. Single-use — a
   // concurrent second accept sees status≠pending and aborts with { ok:false }.

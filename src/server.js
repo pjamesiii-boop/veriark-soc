@@ -584,7 +584,7 @@ async function serveStatic(res, urlPath) {
   // Front door = marketing. The operator console now lives at /app (was /). home.html already routes
   // "Analyst sign-in" → /app; the console is self-contained (overlay login, absolute assets), so it is
   // unaffected by the path move.
-  const rel = urlPath === "/" ? "/home.html" : urlPath === "/home" ? "/home.html" : urlPath === "/app" ? "/index.html" : urlPath === "/app/training" ? "/training-analyst.html" : urlPath === "/portal" ? "/portal.html" : urlPath === "/training" ? "/training.html" : urlPath.startsWith("/invite/") ? "/invite.html" : urlPath === "/trust" ? "/trust.html" : urlPath === "/verify" ? "/verify.html" : urlPath === "/support" ? "/support.html" : urlPath;
+  const rel = urlPath === "/" ? "/home.html" : urlPath === "/home" ? "/home.html" : urlPath === "/app" ? "/index.html" : urlPath === "/app/training" ? "/training-analyst.html" : urlPath === "/portal" ? "/portal.html" : urlPath === "/training" ? "/training.html" : urlPath === "/invite" ? "/invite.html" : urlPath === "/trust" ? "/trust.html" : urlPath === "/verify" ? "/verify.html" : urlPath === "/support" ? "/support.html" : urlPath;
   const file = normalize(join(PUB, rel));
   if (file !== PUB && !file.startsWith(PUB + sep)) return sendJSON(res, 403, { error: "forbidden" }); // trailing-sep guard: a sibling dir can't satisfy the prefix
   try {
@@ -748,27 +748,31 @@ const server = http.createServer(async (req, res) => {
       return sendJSON(res, 200, { analyst: a ? publicAnalyst(a) : null });
     }
 
-    // ---- PUBLIC analyst-invite redemption (gated solely by the unguessable single-use token) ----
+    // ---- PUBLIC analyst-invite redemption. The token is carried in the request BODY (never the URL),
+    // so it can't land in access / proxy / CDN logs; the link delivers it in the URL FRAGMENT, which
+    // browsers never send to the server. Gated solely by the unguessable single-use token. ----
+    const validInviteToken = (t) => /^[A-Za-z0-9]{16,128}$/.test(String(t ?? ""));
     // Look up a pending, unexpired invite so the redemption page can show who/what is being accepted.
     // Never leaks which failure (expired vs unknown) — a bad token is just { valid:false }.
-    let iv = p.match(/^\/api\/invite\/([A-Za-z0-9]{16,128})$/);
-    if (req.method === "GET" && iv) {
-      const inv = await store.getValidInviteByTokenHash(sessionTokenHash(iv[1]));
+    if (req.method === "POST" && p === "/api/invite/lookup") {
+      const b = await body(req);
+      if (!validInviteToken(b.token)) return sendJSON(res, 200, { valid: false });
+      const inv = await store.getValidInviteByTokenHash(sessionTokenHash(b.token));
       if (!inv) return sendJSON(res, 200, { valid: false });
       return sendJSON(res, 200, { valid: true, username: inv.username, displayName: inv.display_name, role: inv.role });
     }
     // Redeem: the invitee sets their OWN password; the account is created at the invited role + scope,
     // atomically and single-use. Same-origin guard (defense-in-depth atop the secret token).
-    iv = p.match(/^\/api\/invite\/([A-Za-z0-9]{16,128})\/accept$/);
-    if (req.method === "POST" && iv) {
+    if (req.method === "POST" && p === "/api/invite/accept") {
       const origin = req.headers.origin;
       if (origin && origin !== expectedOrigin(req)) return sendJSON(res, 403, { error: "cross-origin request refused" });
       const b = await body(req);
+      if (!validInviteToken(b.token)) return sendJSON(res, 410, { error: "this invitation is invalid, already used, or expired" });
       const password = String(b.password ?? "");
       if (password.length < 12) return sendJSON(res, 400, { error: "choose a password of at least 12 characters" });
       if (password.length > MAX_PASSWORD_LEN) return sendJSON(res, 400, { error: "password is too long" });
       const { salt, hash } = await hashPassword(password);
-      const r = await store.acceptAnalystInvite({ tokenHash: sessionTokenHash(iv[1]), passwordHash: hash, passwordSalt: salt });
+      const r = await store.acceptAnalystInvite({ tokenHash: sessionTokenHash(b.token), passwordHash: hash, passwordSalt: salt });
       if (!r.ok) {
         const msg = r.reason === "username_taken" ? "this invite can no longer be used (the username now exists)" : "this invitation is invalid, already used, or expired";
         return sendJSON(res, 410, { error: msg });
@@ -1191,11 +1195,13 @@ const server = http.createServer(async (req, res) => {
       if (!displayName) return sendJSON(res, 400, { error: "a display name is required" });
       if (!["viewer", "junior", "senior", "lead"].includes(role)) return sendJSON(res, 400, { error: "role must be viewer, junior, senior, or lead" });
       if (await store.getAnalystByUsername(username)) return sendJSON(res, 409, { error: `an analyst named "${username}" already exists` });
+      if (await store.hasValidPendingInvite(username)) return sendJSON(res, 409, { error: `there is already a pending invite for "${username}" — revoke it first to issue a new one` });
       const { token, hash } = newSessionToken();
       const expiresAt = new Date(Date.now() + INVITE_TTL_MS);
       const inv = await store.createAnalystInvite({ tokenHash: hash, username, displayName, role, scopeSlugs: slugs, invitedBy: analyst.username, expiresAt });
       await store.logAccess({ actorKind: "analyst", actor: analyst.username, action: "analyst_invite_created", detail: `invited ${username} as ${role}${slugs.length ? ` · scope ${slugs.join(", ")}` : ""}` }).catch(() => {});
-      const link = `${publicUrl || expectedOrigin(req)}/invite/${token}`;
+      // token in the FRAGMENT — never sent to the server, so it can't be logged by any proxy/CDN.
+      const link = `${publicUrl || expectedOrigin(req)}/invite#${token}`;
       return sendJSON(res, 201, { invite: { id: inv.id, username, role, expiresAt }, link });
     }
     // Revoke a pending invite (lead-only).
