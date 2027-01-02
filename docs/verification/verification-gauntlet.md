@@ -11,11 +11,24 @@
 
 ## VERDICT: **production-limited** — launchable for controlled managed-SOC delivery; the gate is adoption + connector-wiring, not capability.
 
-- **All 17 areas PASS.** 0 BLOCKER · 0 hard-failure hits · 3 HIGH (two are the same no-CI root cause in Areas 4 & 16; the third, Area 8, is a horizontal-scale ceiling — a global cross-tenant audit lock, acceptable at current scale but not yet sharded) · 16 MED · 32 LOW.
+- **All 17 areas PASS.** 0 BLOCKER · 0 hard-failure hits · **1 HIGH** (Area 8's horizontal-scale audit-lock ceiling — not a current defect) · **14 MED** · 32 LOW. *(Post-run remediation on 2027-01-02 closed the two no-CI HIGHs in Areas 4 & 16 and 2 Area-9 MEDs — see the **Post-run closure log** below. The original run recorded 3 HIGH / 16 MED.)*
 - **Thesis is real and load-bearing on every consequential path**, and it survived a hostile refutation pass: deny-by-default + fail-CLOSED authorize → real server-side human gate with an earned-autonomy ladder → vendor-neutral execute → recomputable, hybrid-signed (Ed25519 + ML-DSA-65), ledger-anchored evidence (anchor-or-refuse); the AI **structurally cannot act**.
 - **The prior run's single below-floor surface is now CLOSED in prod:** the public `/verify` trustless witness + in-product `/support` path are deployed and live, and the app-wide strict nonce-CSP + HSTS + frame/nosniff/referrer headers ship. `floor_surfaces_below_unaccepted` drops from 1 → **0**.
 - **Why still *limited*, not *general*:** (1) live-environment containment remains a vendor-neutral **seam** (`ProcuredSensor` throws until a client's EDR/SASE is wired) — honestly labelled "simulated," so the platform governs real actions only once a design partner connects tools; (2) three cheap pre-GA **ops guard-rails** are open (graceful shutdown, boot-time migration-drift preflight, `seed.js` prod guard); (3) **zero external witnesses yet** — the witness *path* is live and reachable by any stranger, but no real customer has consumed it. None of these is a correctness failure; all are named.
 - **What moves it to production-general:** wire ≥1 real connector for a design partner + close the 3 ops MEDs (all hours-of-work) + set `SOC_OPERATOR_ALERT_WEBHOOK` / `SOC_SUPPORT_EMAIL` in prod.
+
+---
+
+## Post-run closure log — 2027-01-02
+
+Remediation shipped after the run (commits `ed4a7a5` + `c65afb0`; CI run `53256395120` green; Railway deploy `a2759442` SUCCESS):
+
+- **✅ Area 4 / HIGH-4.1 (no CI)** and **Area 16 / HIGH (no uniformity scan)** — CLOSED. `.github/workflows/ci.yml` runs the 153-test suite + `scripts/uniformity-scan.mjs` + a **test-count floor guard** (ratchet ≥153, catches silent coverage erosion) on every push, via a `postgres:16` service provisioning all 17 per-file DBs. First run green (153/153).
+- **✅ Area 9 / graceful shutdown (MED)** — CLOSED + **DEPLOYED** (live in prod, `a2759442`). SIGTERM/SIGINT drains timers + server + pool.
+- **✅ Area 9 / seed prod-guard (MED)** — CLOSED. `bin/seed.js` refuses `NODE_ENV=production`.
+- **Still OPEN** (not this round): Area 9 migration-drift preflight + `.env.example` parity (incl. stale `claude-sonnet-5-6`); and all other MED/LOW findings across areas.
+
+Severity rollup moved **3→1 HIGH, 16→14 MED, 32 LOW** (0 blockers, 0 hard-failures). **Verdict unchanged: production-limited** — the limiters are the vendor-neutral connector seam + adoption, not the items closed here.
 
 ---
 
@@ -27,20 +40,20 @@
 | 1 | Requirements & Spec Conformance | PASS | 0 | 0 | 1 | 1 | at | Every ✅ capability-map row Met + reachable; D6 🟡 honest; E6 ⛔ correct |
 | 2 | Architecture | PASS | 0 | 0 | 0 | 2 | n/a | All governed-spine invariants held under direct bypass attempts |
 | 3 | Security | PASS | 0 | 0 | 0 | 4 | at | Tenant isolation holds every route; git-history scan clean; CSP/HSTS new |
-| 4 | Automated Tests | PASS | 0 | 1 | 0 | 1 | n/a | 153 real-Postgres tests incl. new security paths; **no CI = top systemic gap** |
+| 4 | Automated Tests | PASS | 0 | 0 | 0 | 1 | n/a | 153 real-Postgres tests; ✅ **CI shipped + green** (`c65afb0`) + test-count floor guard |
 | 5 | UI/UX | PASS (strong) | 0 | 0 | 1 | 2 | at | Honest framing load-bearing; gasps shown not narrated |
 | 6 | E2E Workflows / Journeys | PASS | 0 | 0 | 0 | 1 | at | Every stuck/broken state recovers to an honestly-labelled state |
 | 7 | Data Integrity | PASS | 0 | 0 | 0 | 1 | n/a | Anchor-or-refuse holds; recompute correct; prior access_log MED closed |
 | 8 | Performance | PASS (scale-bounded) | 0 | 1 | 4 | 2 | n/a | Fine at founder scale; global audit lock is the first horizontal ceiling |
-| 9 | Deployment Readiness | PASS | 0 | 0 | 4 | 3 | n/a | Container strong; ops guard-rails open (shutdown, drift, seed guard) |
+| 9 | Deployment Readiness | PASS | 0 | 0 | 2 | 3 | n/a | ✅ graceful shutdown (deployed) + seed guard CLOSED; drift + .env parity open |
 | 10 | AI Safety / Governance | PASS | 0 | 0 | 1 | 1 | above | Exactly 1 bounded AI path, human-gated + anchored; cannot act (test-guarded) |
 | 11 | Dead Code & Tech Debt | PASS | 0 | 0 | 0 | 1 | n/a | Zero reachable TODO/stub; inert seams intentional |
 | 12 | Production Ops & Launch | PASS | 0 | 0 | 1 | 4 | at | Observable, fails-closed, DR runbook concrete; witness path CLOSED |
 | 13 | Privacy & Compliance | PASS | 0 | 0 | 2 | 3 | at | Client cascade complete; **staff-PII erasure gap on analyst_invites** |
 | 14 | IP & Proprietary-Asset Protection | PASS | 0 | 0 | 0 | 1 | n/a | Only `pg` (MIT); no false ®/patent claim; tracker stale (LOW) |
 | 15 | Human Position | PASS | 0 | 0 | 0 | 1 | at | Human is decider; no false oversight; false-oversight test passes |
-| 16 | Uniformity & Completion | PASS | 0 | 1 | 0 | 1 | n/a | One governance spine; honest vocabulary consistent; no CI uniformity scan |
-| | **Total** | **17/17 PASS** | **0** | **3** | **16** | **32** | | **0 hard-failures** |
+| 16 | Uniformity & Completion | PASS | 0 | 0 | 0 | 1 | n/a | One governance spine; ✅ uniformity scan now in CI (`c65afb0`); stale comment open |
+| | **Total** | **17/17 PASS** | **0** | **1** | **14** | **32** | | **0 hard-failures** |
 
 *(The two HIGH in Areas 4 & 16 are the same root cause — no CI — counted once per area. Area 8's HIGH is a scale ceiling — a global cross-tenant audit lock, not a current defect.)*
 
@@ -68,7 +81,7 @@ Tenant isolation holds on every route including all new surfaces; every query pa
 
 ### Area 4 — Automated Tests — PASS
 153 tests (node --test runtime count) across 21 real-Postgres test files; thesis-critical paths encoded (fail-closed, anchor-or-refuse, exactly-once, agent-cannot-act, invite single-use/expiry/no-overwrite/scope, completion idempotency).
-- **HIGH-4.1 — NO CI.** No `.github/workflows`; the 153-test suite runs only manually against a live PG. This is the single biggest systemic gap — a regression can reach prod unchallenged. **Fix: GitHub Actions with a `postgres` service container running `npm test` on push/PR.** · **LOW-4.2** per-file live-PG dependency (tests assume a reachable DB).
+- **HIGH-4.1 — NO CI → ✅ CLOSED 2027-01-02** (commit `c65afb0`, run `53256395120` green). `.github/workflows/ci.yml` runs the 153-test suite + uniformity scan on every push via a `postgres:16` service that provisions all 17 per-file DBs; a **test-count floor guard** (ratchet ≥153) additionally fails CI on silent coverage erosion. · **LOW-4.2** per-file live-PG dependency — operationally met by CI provisioning; the no-mock test design remains (residual).
 
 ### Area 5 — UI/UX — PASS (strong)
 Honest framing pervasive and load-bearing; 5E human sovereignty met; gasps shown not narrated; the prior Target gap is closed (public `/verify` break-it + `/home` live-fingerprint).
@@ -89,7 +102,7 @@ Sound and defensively capped at founder scale; horizontal ceilings are real and 
 
 ### Area 9 — Deployment Readiness — PASS
 Dockerfile strong: `node:24-slim`, non-root, HEALTHCHECK, `npm ci --omit=dev`, `HOST=0.0.0.0`, `.dockerignore` excludes `.env*`/`.git`. `/healthz` DB-probing + non-leaking. Logging Railway-native/low-volume, no secret leakage. Bootstrap via CLI + create-if-absent env.
-- **MED (NEW)** — **no graceful shutdown anywhere** (no SIGTERM/SIGINT/`server.close`/pool drain; `db.close()` defined, never called by the server). Railway SIGTERM hard-kills in-flight requests; recovery rests on the 120s reapers + idempotency. Fix: ~15-line signal handler. · **MED** — **manual-migration drift UNGUARDED** under `SOC_SKIP_MIGRATE=1`: a schema-behind prod boots 200-OK and fails only at first query, leaking raw `pg` error to the client. Fix: boot preflight comparing `migrations/` ↔ `schema_migrations`, refuse/loud-503 if behind; stop returning raw `e.message`. · **MED (NEW)** — `bin/seed.js` has **no NODE_ENV guard** (hardcoded demo password; prod-injection prevented by docs only). Fix: one-line prod refusal. · **MED** `.env.example` parity gap (~22 code-read vars undocumented incl. `SOC_ALLOW_PRIVATE_WEBHOOKS`, `BOOTSTRAP_OPERATOR_*`; **and `.env.example` still lists the invalid `claude-sonnet-5-6`** while code default is the correct `claude-sonnet-4-6`). · **LOW** model-id default lags example · **LOW** no fail-fast env validation · **LOW** forward-only migrations, no rollback runbook.
+- **MED (NEW) — no graceful shutdown → ✅ CLOSED 2027-01-02** (commit `ed4a7a5`; **DEPLOYED** `a2759442` SUCCESS + live): a SIGTERM/SIGINT handler clears the 5 sweep timers, `server.close()` drains in-flight, `closeIdleConnections()` drops idle keep-alives, `db.close()` drains the pool, with a `SOC_SHUTDOWN_TIMEOUT_MS` force-exit fallback (`forceMs` hoisted above the handler — no TDZ). · **MED (NEW) — `bin/seed.js` no NODE_ENV guard → ✅ CLOSED 2027-01-02** (`ed4a7a5`): refuses `NODE_ENV=production` (case-insensitive, exit 1 before any DB connection). · **MED (OPEN) — manual-migration drift UNGUARDED** under `SOC_SKIP_MIGRATE=1`: a schema-behind prod boots 200-OK and fails only at first query, leaking raw `pg` error. Fix: boot preflight comparing `migrations/` ↔ `schema_migrations`, refuse/loud-503; stop returning raw `e.message`. · **MED (OPEN)** `.env.example` parity gap (~22 vars incl. `SOC_ALLOW_PRIVATE_WEBHOOKS`, `BOOTSTRAP_OPERATOR_*`; **still lists the invalid `claude-sonnet-5-6`** while code default is the correct `claude-sonnet-4-6`). · **LOW** model-id default lags example · **LOW** no fail-fast env validation · **LOW** forward-only migrations, no rollback runbook.
 
 ### Area 10 — AI Safety / Governance — PASS (above floor)
 Deliberation floor CONFORMING: the one AI path (Investigator) routes through `gov.authorize("soc.investigate")` first, deny-by-default **fail-closed**; the reasoner is a bounded, validated tool-use loop (hard stop `budget+2`, terminal `submit_assessment`, every field clamped/enum-checked) — not single-shot. Agentic §6 hard failure NOT present and **test-guarded** (`investigator.test.js:57-74` asserts only `investigation_*`, never `action_*`). Prompt-injection worst case = a misleading recommendation a human reviews; no eval/child_process. Per-operator rate-limit on the investigation route; `ratelimit.js prune()` now wired. Model id `claude-sonnet-4-6` was web-checked current by the Area-10 evaluator this run (the `claude-sonnet-5-6` string still in `.env.example` is stale — Area 9 LOW); NEEDS-RETRIEVAL on any future deploy to re-confirm against the then-current Anthropic model list.
@@ -117,7 +130,7 @@ Human is elevated and served, not displaced: AI confined to read-only investigat
 
 ### Area 16 — Uniformity & Completion — PASS
 One governance spine (not three); honest-labeling vocabulary consistent; zero reachable TODO/stub.
-- **HIGH (= the no-CI root, Area 4)** — **no uniformity scan in CI** (MED-16.2): no automated check that the honest-labeling/vocabulary discipline holds across new files. Fold into the same GitHub Actions fix. · **LOW-16.1** stale `training.js:1` comment (same as 0.3/12).
+- **HIGH — no uniformity scan in CI → ✅ CLOSED 2027-01-02** (same no-CI fix as Area 4, commit `c65afb0`): `scripts/uniformity-scan.mjs` runs in CI on every push (green, run `53256395120`), failing on reachable TODO/FIXME/XXX/HACK in `src/`+`bin/`+`public/`. · **LOW-16.1 (OPEN)** stale `training.js:1` comment (same as 0.3/12).
 
 ---
 
@@ -175,8 +188,8 @@ Target is aimed-at, not gated-on — but a differentiating surface that reaches 
 **Ship for controlled managed-SOC delivery (production-limited) now.** The platform is engineering-sound, gauntlet-clean, and the differentiator is publicly witnessable. The limiting factors are all named and none is a correctness failure:
 
 1. **Connector reality** — response is governed over a vendor-neutral seam until a design partner's EDR/SASE is wired. This is the structural reason it is "limited": it governs *simulated* containment until tools connect.
-2. **Pre-GA ops hardening (cheap, do first)** — the three Area-9 MEDs: graceful-shutdown handler, boot-time migration-drift preflight (+ stop leaking raw `pg` errors), `seed.js` prod guard. Plus set `SOC_OPERATOR_ALERT_WEBHOOK` + `SOC_SUPPORT_EMAIL` in Railway.
-3. **Close the systemic test gap BEFORE first external delivery — a hard gate, not a post-launch priority.** For a product sold on *provable trust*, shipping with no automated gate that stops a governance-spine regression from reaching prod is itself below the bar. Stand up CI (GitHub Actions + `postgres` service container) so the 153-test suite + a uniformity scan run on every push, and land it in the half-day before the first controlled delivery. Resolves the two no-CI HIGH findings (Areas 4 & 16).
+2. **Pre-GA ops hardening** — ✅ graceful-shutdown handler and `seed.js` prod guard **DONE + deployed** (2027-01-02). **Remaining:** boot-time migration-drift preflight (+ stop leaking raw `pg` errors); set `SOC_OPERATOR_ALERT_WEBHOOK` + `SOC_SUPPORT_EMAIL` in Railway.
+3. **Close the systemic test gap → ✅ DONE 2027-01-02.** CI (GitHub Actions + `postgres:16`) runs the 153-test suite + uniformity scan + a test-count floor guard on every push (`c65afb0`, run `53256395120` green). Resolves both no-CI HIGH findings (Areas 4 & 16).
 4. **Staff-PII erasure path** (Area 13 MED) before onboarding real staff at scale.
 
 **To production-general:** (2)+(3)+(4) closed + ≥1 real connector wired for a live design partner + first external witness consuming `/verify`.
@@ -187,10 +200,10 @@ Target is aimed-at, not gated-on — but a differentiating surface that reaches 
 
 | Pri | Fix | Area | Effort |
 |---|---|---|---|
-| 1 | CI: GitHub Actions + postgres service running `npm test` + uniformity scan on push/PR | 4, 16 | ~half-day |
+| 1 | ✅ **DONE** (`c65afb0`) — CI: GitHub Actions + postgres:16 + `node --test` + uniformity scan + test-count floor on push/PR | 4, 16 | done |
 | 2 | Boot migration-drift preflight (refuse/503 if `schema_migrations` behind `migrations/`) + stop returning raw `e.message` to clients | 9, 3 | ~2h |
-| 3 | SIGTERM/SIGINT graceful-shutdown handler (stop accepting → drain → `db.close()`) | 9 | ~15 LOC |
-| 4 | `seed.js` NODE_ENV prod-refusal guard | 9 | 1 LOC |
+| 3 | ✅ **DONE** (`ed4a7a5`, deployed) — SIGTERM/SIGINT graceful-shutdown handler (drain → `db.close()`) | 9 | done |
+| 4 | ✅ **DONE** (`ed4a7a5`) — `seed.js` NODE_ENV prod-refusal guard | 9 | done |
 | 5 | Staff-offboard erasure/TTL for `analyst_invites` + documented staff-PII retention | 13 | ~2h |
 | 6 | Fix capability-map/training E5 "#1" wording to match code; `approver_analyst_id` → `ON DELETE SET NULL` | 0, 1, 7 | ~1h |
 | 7 | `.env.example` parity (+ fix stale `claude-sonnet-5-6` → `-4-6`); RLS migration comments; `training.js:1` comment | 9, 3, 12 | ~1h |
