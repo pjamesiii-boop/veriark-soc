@@ -30,6 +30,7 @@ async function loadProgram() {
   const d = (await api("GET", "/api/portal/program")).body || {};
   const lanes = d.lanes || [];
   const proof = d.proof || [];
+  const degraded = d.degraded || 0;
   if (!lanes.length) { el.hidden = true; return; }
   el.hidden = false;
   const laneCard = (l) => `
@@ -55,6 +56,7 @@ async function loadProgram() {
     <div class="ledger">
       <h2>Proof ledger</h2>
       <p class="lsub">One verifiable record for every action across your program. Open any record to recompute its hash and confirm it independently — you don't have to take our word for it.</p>
+      ${degraded > 0 ? `<div class="degraded">${esc(degraded)} record${degraded === 1 ? "" : "s"} could not be read and ${degraded === 1 ? "is" : "are"} excluded from the totals above — flagged for Veriark review.</div>` : ""}
       ${proof.length
         ? proof.map(precRow).join("")
         : `<div class="empty-l">No proof records yet. When Veriark acts on your behalf, each action lands here as an independently verifiable artifact.</div>`}

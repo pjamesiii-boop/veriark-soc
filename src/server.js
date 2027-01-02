@@ -867,6 +867,7 @@ const server = http.createServer(async (req, res) => {
           try { views.push({ row: r, v: rowToView(r) }); }
           catch (e) { console.warn(`[program] skipping unreadable incident ${r && r.id}: ${e.message}`); }
         }
+        const dropped = rows.length - views.length; // unreadable rows; excluded from EVERY count below so totals always foot
         const byStatus = (s) => views.filter((x) => x.v.status === s).length;
         const postures = (await store.listPostureReports(client.institution_id)).map(reportRowView);
         // Real, already-verifiable SOC proof records, newest first.
@@ -896,7 +897,7 @@ const server = http.createServer(async (req, res) => {
               key: "detect", product: "Veriark SOC", title: "Detect & respond", live: true,
               blurb: "Governed detection and response. Every action is authorized deny-by-default, human-gated, and recorded as tamper-evident evidence.",
               stats: [
-                { label: "incidents handled", v: rows.length },
+                { label: "incidents handled", v: views.length },
                 { label: "contained", v: byStatus("resolved") },
                 { label: "in progress", v: byStatus("held") + byStatus("approving") + byStatus("ingesting") },
                 { label: "blocked by policy", v: byStatus("denied") },
@@ -912,6 +913,7 @@ const server = http.createServer(async (req, res) => {
             },
           ],
           proof,
+          degraded: dropped, // >0 only if a row was unreadable — surfaced so the totals above are never silently wrong
           // The one record shape EVERY Veriark product emits — this is what unifies the three products
           // into a single verifiable ledger. Surfaced so the contract is explicit, not implied.
           proofContract: { product: "soc | fix | comply", kind: "string", ref: "string", title: "string", at: "iso-8601", hash: "sha-256 hex (null if not a hashed artifact)", anchored: "bool | null", verifyUrl: "string — recompute & verify yourself" },
