@@ -477,4 +477,333 @@ export const analystModule = {
   ],
 };
 
-export const MODULES = { customer: customerModule, analyst: analystModule };
+// Veriark SOC new-analyst onboarding — built to train the college-grad hires Veriark brings on so they
+// can operate THIS SOC. Veriark-centered and onboarding-pitched (assumes no prior SOC experience), it is
+// the on-ramp to the analyst reference module. STAFF content: served to authenticated analyst logins
+// (a new hire starts at viewer/junior), NOT public — so it adds no served audience.
+export const gradStudentModule = {
+  id: "grad",
+  version: 1,
+  audience: "New Veriark analysts · college-grad onboarding",
+  title: "Veriark SOC — New-Analyst Onboarding",
+  subtitle: "Your first week at the Veriark SOC: what we do, why we do it the way we do, and how you'll run an incident to a provable resolution. Start here — the \"Operating the Veriark SOC\" module is your ongoing reference once you've finished.",
+  estMinutes: 45,
+  sections: [
+    {
+      id: "welcome",
+      title: "Welcome to the Veriark SOC",
+      objective: "Understand what you've joined and what makes Veriark different from where most security careers start.",
+      blocks: [
+        { p: "Welcome. You're joining the team that runs Veriark's managed security operations center (SOC) — the people who watch clients' environments, respond when something threatens them, and hand the client proof of exactly what happened and what we did. This module assumes you're new to SOC work; it will get you to the point where the \"Operating the Veriark SOC\" reference module makes sense, and where you can shadow a senior analyst with your footing." },
+        { p: "Most SOCs produce an assurance: \"we handled it, trust us.\" Veriark is built differently — every consequential action we take is governed (authorized under the client's policy), human-gated (a qualified person approves it), and provable (sealed as tamper-evident evidence the client can verify themselves). That difference is not a feature; it is the whole job. Learn to think in terms of proof, and the rest of your role follows." },
+        { callout: "The one idea to carry through your whole time here: at Veriark, an action we can't prove we were authorized to take — and prove we took correctly — is a liability, not a win. We don't ask clients to trust us; we let them verify us.", tone: "key" },
+      ],
+      check: {
+        q: "What most distinguishes the Veriark SOC from a conventional one?",
+        options: [
+          "We respond faster than anyone",
+          "Every consequential action is governed, human-gated, and produces proof the client can independently verify",
+          "We use more tools",
+          "We never involve humans",
+        ],
+        answer: 1,
+        explain: "Governed + human-gated + provable is the core of the job here — not speed, tool count, or full automation.",
+      },
+    },
+    {
+      id: "cia-in-operations",
+      title: "What you're protecting: the CIA triad, operationally",
+      objective: "Ground the classic triad as the commitments you'll be upholding for real client systems.",
+      blocks: [
+        { p: "You'll have seen confidentiality, integrity, and availability (the CIA triad) in school as the three properties security protects. On the job they become promises we keep to a specific client and must be able to evidence:" },
+        { list: [
+          "Availability — the client's system stays up and usable. A containment that takes the business offline can violate the very thing we were protecting — which is exactly why Veriark makes that trade-off an authorized, recorded decision, never a reflex.",
+          "Confidentiality — client data is seen only by those entitled to it. This shapes what we collect, how long we keep it (retention), and who can see it (your per-client scoping, least privilege).",
+          "Integrity — data and systems aren't altered without authorization. Note the twist that defines Veriark: the EVIDENCE we produce about our own work must itself have integrity, or it proves nothing.",
+        ] },
+        { callout: "At Veriark we treat our own records as integrity-critical assets. If our proof could be quietly edited after the fact, it wouldn't be proof — so we make it tamper-evident. You'll see how in the evidence section.", tone: "info" },
+      ],
+      check: {
+        q: "Why does Veriark treat its OWN records as integrity-critical?",
+        options: [
+          "Because integrity is the most important leg of the triad",
+          "Because the evidence we produce about our work must itself be tamper-evident, or it proves nothing",
+          "Because we run integrity checks in a loop",
+          "For marketing",
+        ],
+        answer: 1,
+        explain: "Editable proof is not proof. Our evidence must have integrity, so the integrity commitment applies to our own records, not just client systems.",
+      },
+    },
+    {
+      id: "governed-spine",
+      title: "The governed-execution spine",
+      objective: "Learn the four-step backbone that every consequential action at Veriark runs through. This is the center of your job.",
+      blocks: [
+        { p: "Everything you'll do in response runs through one spine, with no exceptions and no bypass:" },
+        { steps: [
+          "Authorize — the action is governed under the client's active policy, deny-by-default and fail-closed (if authorization errors, NO action runs).",
+          "Human-gate — a qualified human (at first, someone senior to you) approves, on the earned-autonomy ladder.",
+          "Execute — a vendor-neutral sensor performs the containment.",
+          "Evidence — the whole thing is sealed as a recomputable, signed, ledger-anchored evidence package.",
+        ] },
+        { callout: "The load-bearing rule, memorize it: a consequential action NEVER runs until it's governed AND a human approves — and the approval is anchored BEFORE the asset is touched. So Veriark never takes an irreversible action it can't prove it was allowed to take.", tone: "key" },
+      ],
+      check: {
+        q: "At Veriark, when is an approval recorded relative to the containment action?",
+        options: [
+          "After the action succeeds",
+          "Before the asset is touched — anchored first, or the action is refused",
+          "Whenever is convenient",
+          "Only if the client asks",
+        ],
+        answer: 1,
+        explain: "Anchor-before-containment: the approval is anchored first; if it can't be, the action is refused. That's what makes every action provably authorized.",
+      },
+    },
+    {
+      id: "deny-by-default",
+      title: "Deny-by-default and fail-closed",
+      objective: "Understand Veriark's authorization posture — and why it's the opposite of most tooling.",
+      blocks: [
+        { p: "Most security tools are permissive: they detect, they alert, and then a human or a script does whatever they decide. Veriark inverts that. Before any consequential action runs it must be explicitly authorized against the client's policy, and if the policy doesn't clearly permit it, the default is to refuse. That's deny-by-default." },
+        { term: "Fail-closed", def: "if the governance check itself errors or is unreachable, the action does NOT run. Our failure mode is safety, not action. (The opposite, fail-open, lets an error through — convenient and dangerous; we don't do it.)" },
+        { p: "This is the same idea as default-deny firewall rules and Zero Trust (NIST SP 800-207): never implicitly trust, verify every consequential request against policy. For you, it means an unknown or unpermitted action is HELD for a human, never guessed or auto-run." },
+        { callout: "Practical takeaway for your shifts: if you're ever unsure whether an action is allowed, the system is designed to hold it — and so should you. \"Hold and escalate\" is always safe; guessing is not.", tone: "info" },
+      ],
+      refs: [
+        { label: "NIST SP 800-207 — Zero Trust Architecture", href: "https://csrc.nist.gov/pubs/sp/800/207/final" },
+      ],
+      check: {
+        q: "A governance check is unreachable when an action is requested. What happens at Veriark?",
+        options: [
+          "It runs anyway so the operator isn't blocked",
+          "It does NOT run — fail-closed means safety is the default when authorization can't be confirmed",
+          "It runs with fewer privileges",
+          "A random policy is applied",
+        ],
+        answer: 1,
+        explain: "Fail-closed: an authorization failure blocks the action. Positive, confirmed authorization is required before anything consequential runs.",
+      },
+    },
+    {
+      id: "human-gate-ladder",
+      title: "The human gate, the ladder, and where you start",
+      objective: "See how approval authority works and where you fit as a new analyst.",
+      blocks: [
+        { p: "Governance decides whether an action is PERMITTED; a human decides whether it SHOULD run. Keeping a qualified human in the loop on consequential actions is both our core safety control and, under rules like the EU AI Act (Article 14), a legal requirement for high-impact automated systems." },
+        { p: "Authority is tiered by an earned-autonomy ladder — viewer, junior, senior, lead. More severe or irreversible actions require a more senior approver, and the system enforces it: you cannot approve above your rung. As a new hire you'll start low (often viewer or junior), read and learn, and earn autonomy as you demonstrate judgment. That's by design, not a lack of trust." },
+        { term: "Separation of duties", def: "the person who approves an action is not the one who QA-signs it. Veriark enforces approver ≠ QA — a control your clients' auditors specifically look for, because it resists both honest mistakes and insider abuse." },
+        { callout: "The human gate only means something if it's consequential — if the approver could genuinely say no and it would stop. A rubber-stamp is theater, not oversight. Take your approvals seriously when you earn them.", tone: "key" },
+      ],
+      check: {
+        q: "You're a new junior analyst and a critical-severity action needs approval above your rung. What happens?",
+        options: [
+          "You approve it anyway in an emergency",
+          "The system blocks you; it must be approved at the required rung — you escalate",
+          "It auto-approves after a timeout",
+          "It runs without approval",
+        ],
+        answer: 1,
+        explain: "The ladder is enforced. Authority above your rung is refused — the right move is to escalate to someone who holds it.",
+      },
+    },
+    {
+      id: "triage-queue",
+      title: "The triage queue: how work reaches you",
+      objective: "Learn how incidents flow to you and how the queue is ordered.",
+      blocks: [
+        { p: "Incidents across all the clients you're scoped to appear in one triage queue. It's ordered awaiting-approval-first, so anything needing a human decision surfaces above routine items, and it's built so no single noisy client starves the others." },
+        { p: "You'll only ever see incidents for clients you're scoped to — per-analyst client scoping is enforced on the server for every view, so you can't accidentally look at a client that isn't yours. As a new hire your scope may be small while you ramp." },
+        { callout: "Your daily rhythm starts here: work the top of the queue (what needs a human), understand each incident via its enrichment and the events that triggered it, and either handle it at your level or escalate. You'll practice this shadowing a senior analyst first.", tone: "info" },
+      ],
+      check: {
+        q: "How is the Veriark triage queue ordered?",
+        options: [
+          "Strictly newest-first",
+          "Awaiting-approval first, so human-blocking work surfaces above routine items (with anti-starvation across clients)",
+          "By client name",
+          "Randomly",
+        ],
+        answer: 1,
+        explain: "Awaiting-approval-first with anti-starvation — the work that needs a person rises to the top.",
+      },
+    },
+    {
+      id: "detection",
+      title: "How Veriark detects — and how we describe it honestly",
+      objective: "Understand Veriark's detection approach and the honesty standard around it.",
+      blocks: [
+        { p: "Detections come in two broad families. Deterministic / threshold rules fire when a defined condition is met (e.g. N failed logins from one source in M minutes). Behavioral / machine-learning (UEBA) approaches baseline \"normal\" and flag anomalies. Each trades off: deterministic rules are transparent but miss what a threshold can't express; behavioral models catch the unexpected but are opaque and noisy." },
+        { p: "Veriark's detection engine is deterministic correlation, and every detection is tagged to a MITRE ATT&CK technique (a shared public vocabulary — e.g. T1110 brute force). Here is the standard you must hold: we call it what it is. We never describe our deterministic rules as \"AI behavioral analytics\" to sound more advanced. Mislabeling your detection method is overclaiming, and it destroys client trust the moment it's discovered." },
+        { term: "MITRE ATT&CK", def: "a curated, public knowledge base of adversary tactics and techniques, each with an ID. Mapping a detection to a technique means we describe threats in a shared language instead of ad hoc." },
+      ],
+      refs: [
+        { label: "MITRE ATT&CK", href: "https://attack.mitre.org/" },
+      ],
+      check: {
+        q: "A teammate calls Veriark's failed-login threshold rule \"AI behavioral analytics\" to impress a client. What's wrong?",
+        options: [
+          "Nothing — it sounds good",
+          "It's overclaiming: our rules are deterministic, MITRE-mapped — calling them behavioral ML is dishonest and risks trust",
+          "Threshold rules don't work",
+          "Behavioral analytics is always better",
+        ],
+        answer: 1,
+        explain: "We say what it is: deterministic, MITRE-mapped. Relabeling it as behavioral ML is overclaiming — against Veriark's honesty standard.",
+      },
+    },
+    {
+      id: "itdr",
+      title: "The identity plane (ITDR)",
+      objective: "Understand why identity is the front line and how Veriark defends it.",
+      blocks: [
+        { p: "As clients moved to cloud and SaaS, the network perimeter dissolved and identity became the control plane — and the primary target. Credential theft, session hijacking, and abuse of legitimate access drive a large share of breaches. For you, \"is this the real user?\" is now as important as \"is this traffic malicious?\" — and harder, because the attacker often holds valid credentials." },
+        { p: "Veriark treats identity as a first-class detection domain: incidents are tagged by plane (identity / network / data), grouped per account or credential source, and mapped to techniques like MFA push-bombing (T1621) and privilege escalation / account manipulation (T1098). Identity response — the account_compromise playbook (disable → revoke sessions → force reset → re-MFA → notify) — runs the same governed, gated, anchored spine as any other action." },
+        { callout: "Honesty standard again: our identity detection is deterministic correlation, not behavioral UEBA. Describe it accurately to clients — never inflate it.", tone: "info" },
+      ],
+      check: {
+        q: "Why is identity the primary attack surface today?",
+        options: [
+          "Passwords got longer",
+          "With the perimeter dissolved by cloud/SaaS, identity is the control plane — so it's where attackers concentrate, often with valid stolen credentials",
+          "Attackers stopped using malware",
+          "Firewalls were abolished",
+        ],
+        answer: 1,
+        explain: "Identity is the control plane now, so it's the target — frequently via valid credentials, which is what makes it hard.",
+      },
+    },
+    {
+      id: "ctem",
+      title: "Exposure management: prioritizing by real risk",
+      objective: "Learn how Veriark ranks vulnerabilities — by risk, not raw severity.",
+      blocks: [
+        { p: "Clients have more known weaknesses than anyone can fix at once, so prioritization is the whole game. Veriark consumes a client's scanner output (we don't run the scanner) and ranks exposures by actual risk, combining several signals rather than trusting one score:" },
+        { list: [
+          "CISA KEV (Known Exploited Vulnerabilities) — is it being exploited in the wild right now? This dominates.",
+          "FIRST EPSS — the statistical probability it'll be exploited soon.",
+          "CVSS — intrinsic technical severity. Useful, but severity is not the same as risk.",
+          "Asset criticality — a critical flaw on a test box matters less than a medium flaw on a crown-jewel system.",
+          "Active-threat context — the Veriark differentiator: an exposure on an asset that is ALSO the target of a live incident floats to the top. The running SOC informs prioritization.",
+        ] },
+        { callout: "The beginner mistake to avoid: sorting by CVSS alone. A 9.8 nobody is exploiting on a low-value box can matter less than a 6.5 under active attack on a critical one. Every Veriark score shows its \"why.\"", tone: "key" },
+      ],
+      refs: [
+        { label: "CISA Known Exploited Vulnerabilities Catalog", href: "https://www.cisa.gov/known-exploited-vulnerabilities-catalog" },
+        { label: "FIRST EPSS", href: "https://www.first.org/epss/" },
+      ],
+      check: {
+        q: "Which signal should most dominate exposure prioritization at Veriark?",
+        options: [
+          "Raw CVSS base score",
+          "Active exploitation (e.g. CISA KEV), weighed with asset criticality and live-incident context",
+          "Alphabetical CVE order",
+          "The vulnerability's age",
+        ],
+        answer: 1,
+        explain: "KEV / active exploitation × asset criticality × live-incident context beats raw CVSS. Severity ≠ risk.",
+      },
+    },
+    {
+      id: "evidence",
+      title: "Evidence & the ledger — and verify one yourself",
+      objective: "Master the building blocks of Veriark's proof, and try the verifier a client would use.",
+      blocks: [
+        { p: "Turning \"we did X\" into evidence a client's auditor will accept uses three primitives people often conflate. Learn the difference — it's central to what we sell:" },
+        { term: "Hash (integrity)", def: "a digest (SHA-256) over the record's content. Change the content and the hash changes, so anyone can detect tampering by recomputing it. A hash alone says nothing about WHO produced it." },
+        { term: "Signature (authenticity)", def: "we sign the hash with a private key; anyone verifies it with our public key. This proves WHO produced it and that it's unaltered, and can't be forged without the private key. Veriark signs with a hybrid classical + post-quantum scheme (Ed25519 + ML-DSA, FIPS 204)." },
+        { term: "Ledger anchor (custody over time)", def: "the hash is written into an append-only ledger so history can't be quietly rewritten later. We only mark evidence anchored when the ledger confirms it — never optimistically." },
+        { callout: "The distinction clients (and you) must get right: INTEGRITY asks \"was this changed?\"; AUTHENTICITY asks \"who made this?\" Recompute a hash after editing and integrity passes again — but the signature still won't verify, so authenticity fails. That's why forgery doesn't work.", tone: "key" },
+      ],
+      tryIt: { label: "Verify a real Veriark record", href: "/verify", note: "Do it now: open the public verifier a client uses, edit a field and watch integrity fail — then recompute the hash and watch authenticity still fail. You can't forge the signature. This is the product in your hands." },
+      refs: [
+        { label: "RFC 8032 — Ed25519 signatures", href: "https://www.rfc-editor.org/rfc/rfc8032" },
+        { label: "NIST FIPS 204 — ML-DSA (post-quantum)", href: "https://csrc.nist.gov/pubs/fips/204/final" },
+      ],
+      check: {
+        q: "Someone edits a Veriark record and recomputes its hash so integrity passes. Why does verification still fail?",
+        options: [
+          "It doesn't — recomputing makes it valid",
+          "Authenticity fails: the signature can't be forged without our private key, so it no longer matches",
+          "The hash algorithm resets",
+          "The file size changes",
+        ],
+        answer: 1,
+        explain: "Integrity and authenticity are separate. Recomputing restores integrity for altered content, but the signature won't verify — authenticity fails.",
+      },
+    },
+    {
+      id: "audit-limits",
+      title: "Audit, immutability, and being precise about proof",
+      objective: "Know what Veriark's audit trail proves — and what it does not — so you describe it correctly.",
+      blocks: [
+        { p: "Every consequential action at Veriark is logged and hash-chained, and the chain head is sealed to Raptor's independent ledger. Append-only tables (case notes, AI investigations, the audit log, and your own training completions) are tamper-evident by recompute and tamper-proof at the database level — the app can insert but never edit or delete them." },
+        { p: "Now the precise limit you must state correctly to clients: a hash chain proves that the entries which ARE recorded have not been altered. It does NOT prove that no entry was ever omitted — if an action was simply never logged, there's no gap to detect. Claim the first; never claim the second. This precision is exactly what makes an auditor trust us." },
+        { callout: "Being exact about what a control does and doesn't prove isn't a weakness to hide — it's why a regulator, an auditor, or a court can rely on us. Vagueness and overstatement are how competitors lose credibility.", tone: "key" },
+      ],
+      check: {
+        q: "What can Veriark's hash-chained audit log prove?",
+        options: [
+          "That no action was ever left unlogged",
+          "That the entries which ARE recorded haven't been tampered with — but not that none were omitted",
+          "That every analyst was honest",
+          "The identity of every attacker",
+        ],
+        answer: 1,
+        explain: "It proves recorded entries are untampered; it cannot prove non-omission. State that boundary precisely.",
+      },
+    },
+    {
+      id: "ai-investigator",
+      title: "The AI Investigator: capability without agency",
+      objective: "Understand how Veriark uses AI to help you — and the one thing it structurally cannot do.",
+      blocks: [
+        { p: "Veriark has an AI Investigator that triages an incident under the full governance spine: its reasoning is itself authorized, it uses only READ-ONLY tools within a bounded budget, and its whole reasoning is sealed as signed evidence. It helps you by surfacing context and a proposed disposition fast." },
+        { p: "But here's the invariant that keeps it safe: the Investigator has no sensor and no action path. It CANNOT act on any system. Its output is a recommendation that pre-fills your human gate — you still decide. If it were ever wrong or manipulated (e.g. prompt injection), the worst case is a misleading recommendation a human reviews, never an unauthorized action." },
+        { callout: "Treat the AI's verdict as a well-evidenced recommendation, not a decision. You are the decider. That's human sovereignty built into the architecture, not promised in a settings page.", tone: "key" },
+      ],
+      check: {
+        q: "What can the Veriark AI Investigator NOT do?",
+        options: [
+          "Read incident data",
+          "Take any action on a system — it has no sensor and no action path; it only reads and recommends",
+          "Produce a recommendation",
+          "Be wrong",
+        ],
+        answer: 1,
+        explain: "It reads and recommends but cannot act. Its recommendation pre-fills your human gate; you make the consequential call.",
+      },
+    },
+    {
+      id: "honesty-ethic",
+      title: "The honesty discipline (capstone)",
+      objective: "Internalize the professional ethic that is non-negotiable at Veriark — it's the brand and the moat.",
+      blocks: [
+        { p: "Everything in this onboarding can be undone by one bad habit: overclaiming — saying a control is stronger, more certain, or more advanced than it is. The pull is constant, because \"impressive\" sells and \"precise\" sounds modest. Veriark's entire value is that our claims are true and checkable, so resisting that pull is the job, not a nicety." },
+        { p: "Hold these, always:" },
+        { list: [
+          "Label simulated or mock capability as simulated — never imply a live tool is connected when it isn't.",
+          "Show \"not sealed\" honestly when there's no live ledger — don't fake an anchor.",
+          "Say deterministic when it's deterministic; never relabel it as behavioral AI.",
+          "Call \"validation\" live-incident correlation, not penetration testing.",
+          "State exactly what a proof proves — untampered entries, not non-omission.",
+        ] },
+        { callout: "The through-line of your whole time here: honest-and-provable beats impressive-and-assumed, every time. Your credibility — and Veriark's — is the asset; overclaiming is how you spend it all at once. When you feel the pull to make something sound more finished or advanced than it is, that pull is the thing to resist.", tone: "key" },
+      ],
+      check: {
+        q: "A client asks whether a not-yet-connected response tool is \"live.\" What do you say?",
+        options: [
+          "Say it's live to keep them confident",
+          "Tell them honestly it's a defined, not-yet-connected seam — simulated until their tool is wired",
+          "Avoid the question",
+          "Say it's \"basically live\"",
+        ],
+        answer: 1,
+        explain: "Honest framing is the moat. Simulated means simulated. Overclaiming destroys the one thing Veriark sells: verifiable truth.",
+      },
+    },
+  ],
+};
+
+export const MODULES = { customer: customerModule, analyst: analystModule, grad: gradStudentModule };

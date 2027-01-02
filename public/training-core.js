@@ -30,6 +30,9 @@
     const tryIt = s.tryIt
       ? `<div class="tryit noprint"><span class="tlabel">Try it</span><span class="tnote">${esc(s.tryIt.note || "")}</span><a class="btn primary" href="${esc(safeHref(s.tryIt.href))}" target="_blank" rel="noopener">${esc(s.tryIt.label)} ↗</a></div>`
       : "";
+    const refs = (s.refs && s.refs.length)
+      ? `<div class="refs"><span class="rk">Further reading</span><ul>${s.refs.map((r) => `<li><a href="${esc(safeHref(r.href))}" target="_blank" rel="noopener">${esc(r.label)} ↗</a></li>`).join("")}</ul></div>`
+      : "";
     const check = s.check
       ? `<div class="check" data-answer="${s.check.answer}">
            <div class="qk">Check your understanding</div>
@@ -46,6 +49,7 @@
       ${s.objective ? `<div class="objective"><span class="ic" aria-hidden="true">◎</span><div><b>You'll learn:</b> ${esc(s.objective)}</div></div>` : ""}
       <div class="prose">${(s.blocks || []).map(renderBlock).join("")}</div>
       ${tryIt}
+      ${refs}
       ${check}
     </section>`;
   }

@@ -958,20 +958,24 @@ const server = http.createServer(async (req, res) => {
         return row ? { completed: true, at: row.completed_at, version: m.version } : { completed: false, version: m.version };
       };
       return sendJSON(res, 200, {
-        modules: { analyst: MODULES.analyst, customer: MODULES.customer },
-        status: { analyst: statusFor(MODULES.analyst), customer: statusFor(MODULES.customer) },
+        modules: { analyst: MODULES.analyst, customer: MODULES.customer, grad: MODULES.grad },
+        status: { analyst: statusFor(MODULES.analyst), customer: statusFor(MODULES.customer), grad: statusFor(MODULES.grad) },
         canViewTeam: analyst.role === "lead",
       });
     }
-    // Team training-compliance overview for the analyst module's CURRENT version (lead-only evidence view).
+    // Team training-compliance overview (lead-only evidence view) for the STAFF modules' current versions:
+    // grad onboarding (the new-hire use case) + the analyst operational module.
     if (analyst && req.method === "GET" && p === "/api/training/completions") {
       if (analyst.role !== "lead") return sendJSON(res, 403, { error: "lead access required" });
-      const mod = MODULES.analyst;
-      const rows = await store.trainingComplianceOverview(mod.id, mod.version);
-      return sendJSON(res, 200, {
-        module: { id: mod.id, title: mod.title, version: mod.version },
-        analysts: rows.map((r) => ({ username: r.username, displayName: r.display_name, role: r.role, completedAt: r.completed_at })),
-      });
+      const modules = [];
+      for (const mod of [MODULES.grad, MODULES.analyst]) {
+        const rows = await store.trainingComplianceOverview(mod.id, mod.version);
+        modules.push({
+          id: mod.id, title: mod.title, version: mod.version,
+          analysts: rows.map((r) => ({ username: r.username, displayName: r.display_name, role: r.role, completedAt: r.completed_at })),
+        });
+      }
+      return sendJSON(res, 200, { modules });
     }
 
     // CSRF defense-in-depth atop SameSite=Strict: refuse a cross-origin state-changing request.

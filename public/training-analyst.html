@@ -11,7 +11,9 @@
   .switchbar{max-width:1120px;margin:0 auto;padding:18px 16px 0;display:flex;gap:14px;align-items:center;flex-wrap:wrap}
   .switchbar .sl{font-size:11px;letter-spacing:.12em;text-transform:uppercase;color:var(--faint);font-weight:700}
   .leadpanel{max-width:1120px;margin:16px auto 0;padding:0 16px}
-  .leadpanel > div.card{background:#fff;border:1px solid var(--line);border-radius:12px;padding:18px 20px}
+  .leadpanel .lp-title{font-size:11px;letter-spacing:.12em;text-transform:uppercase;color:var(--faint);font-weight:700;margin:0 0 10px}
+  .leadpanel > div.card{background:#fff;border:1px solid var(--line);border-radius:12px;padding:18px 20px;margin-bottom:12px}
+  .lp-ver{font-size:12px;color:var(--faint);font-weight:600;margin-left:6px}
   .lp-head{display:flex;justify-content:space-between;align-items:baseline;flex-wrap:wrap;gap:8px;margin-bottom:12px}
   .lp-head b{color:var(--navy)}
   .lp-count{font-size:13px;color:var(--muted);font-variant-numeric:tabular-nums}
@@ -40,6 +42,7 @@
     <span class="sl">Module</span>
     <div class="switcher" role="tablist" aria-label="Training module">
       <button type="button" role="tab" data-m="analyst" aria-selected="true">Analyst training</button>
+      <button type="button" role="tab" data-m="grad" aria-selected="false">New-hire onboarding</button>
       <button type="button" role="tab" data-m="customer" aria-selected="false">Customer training</button>
     </div>
   </div>
@@ -136,28 +139,33 @@
           : `✓ Recorded to your Veriark training record — module v${esc(version)}, ${esc(fmtD(at))}. Written to the tamper-evident audit log.`;
       }
     }
-    // Lead-only: team training-compliance overview (the evidence surface).
+    // Lead-only: team training-compliance overview (the evidence surface) for the staff modules —
+    // new-hire onboarding + the analyst operational module.
     async function loadTeam() {
       const el = $("#leadPanel"); if (!el) return;
       const r = await api("GET", "/api/training/completions");
-      if (r.status !== 200 || !Array.isArray(r.body.analysts)) { el.hidden = true; return; }
-      const rows = r.body.analysts;
-      const done = rows.filter((a) => a.completedAt).length;
+      if (r.status !== 200 || !Array.isArray(r.body.modules)) { el.hidden = true; return; }
+      const moduleCard = (m) => {
+        const rows = m.analysts || [];
+        const done = rows.filter((a) => a.completedAt).length;
+        return `<div class="card">
+          <div class="lp-head">
+            <div><b>${esc(m.title)}</b> <span class="lp-ver">v${esc(m.version)}</span></div>
+            <div class="lp-count">${done} of ${rows.length} analysts complete</div>
+          </div>
+          <table class="lp-table"><thead><tr><th>Analyst</th><th>Role</th><th>Status</th></tr></thead><tbody>
+            ${rows.map((a) => `<tr>
+              <td>${esc(a.displayName || a.username)}</td>
+              <td>${esc(a.role)}</td>
+              <td>${a.completedAt ? `<span class="ok">✓ ${esc(fmtD(a.completedAt))}</span>` : `<span class="pend">Outstanding</span>`}</td>
+            </tr>`).join("")}
+          </tbody></table>
+        </div>`;
+      };
       el.hidden = false;
-      el.innerHTML = `<div class="card">
-        <div class="lp-head">
-          <div><b>Team training status</b> — ${esc(r.body.module.title)} (v${esc(r.body.module.version)})</div>
-          <div class="lp-count">${done} of ${rows.length} analysts complete</div>
-        </div>
-        <table class="lp-table"><thead><tr><th>Analyst</th><th>Role</th><th>Status</th></tr></thead><tbody>
-          ${rows.map((a) => `<tr>
-            <td>${esc(a.displayName || a.username)}</td>
-            <td>${esc(a.role)}</td>
-            <td>${a.completedAt ? `<span class="ok">✓ ${esc(fmtD(a.completedAt))}</span>` : `<span class="pend">Outstanding</span>`}</td>
-          </tr>`).join("")}
-        </tbody></table>
-        <p class="lp-note">Each completion is an authenticated attestation written to the tamper-evident audit log — evidence for security-awareness training (SOC 2 / NIST 800-171 / CMMC).</p>
-      </div>`;
+      el.innerHTML = `<div class="lp-title">Team training status</div>
+        ${r.body.modules.map(moduleCard).join("")}
+        <p class="lp-note">Each completion is an authenticated attestation written to the tamper-evident audit log — evidence for staff security-awareness / onboarding training (SOC 2 / NIST 800-171 / CMMC).</p>`;
     }
     function showLogin() {
       $("#root").innerHTML = "";
