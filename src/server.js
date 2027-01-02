@@ -27,6 +27,7 @@ import { IncidentStore } from "./store.js";
 import { slaState, SLA_MINUTES, validSlaWindows } from "./sla.js";
 import { normalize as normalizeAlert } from "./normalize.js";
 import { extractIocs } from "./ioc.js";
+import { MODULES } from "./training.js";
 import { rulesForEventType, detectKey, detectionCatalogue, getRule, parseDetectKey, identityRuleKeys } from "./rules.js";
 import { buildIdentityLens } from "./itdr.js";
 import { prioritize, exposurePosture, EXPOSURE_STATUSES } from "./ctem.js";
@@ -582,7 +583,7 @@ async function serveStatic(res, urlPath) {
   // Front door = marketing. The operator console now lives at /app (was /). home.html already routes
   // "Analyst sign-in" → /app; the console is self-contained (overlay login, absolute assets), so it is
   // unaffected by the path move.
-  const rel = urlPath === "/" ? "/home.html" : urlPath === "/home" ? "/home.html" : urlPath === "/app" ? "/index.html" : urlPath === "/portal" ? "/portal.html" : urlPath === "/trust" ? "/trust.html" : urlPath === "/verify" ? "/verify.html" : urlPath === "/support" ? "/support.html" : urlPath;
+  const rel = urlPath === "/" ? "/home.html" : urlPath === "/home" ? "/home.html" : urlPath === "/app" ? "/index.html" : urlPath === "/app/training" ? "/training-analyst.html" : urlPath === "/portal" ? "/portal.html" : urlPath === "/training" ? "/training.html" : urlPath === "/trust" ? "/trust.html" : urlPath === "/verify" ? "/verify.html" : urlPath === "/support" ? "/support.html" : urlPath;
   const file = normalize(join(PUB, rel));
   if (file !== PUB && !file.startsWith(PUB + sep)) return sendJSON(res, 403, { error: "forbidden" }); // trailing-sep guard: a sibling dir can't satisfy the prefix
   try {
@@ -819,6 +820,10 @@ const server = http.createServer(async (req, res) => {
       // every remaining portal route requires a client session
       const client = await currentClient(req);
       if (!client) return sendJSON(res, 401, { error: "authentication required" });
+      // Customer training module — client-gated, so the content itself (not just the page) is access-controlled.
+      if (req.method === "GET" && p === "/api/portal/training") {
+        return sendJSON(res, 200, { module: MODULES.customer });
+      }
       if (req.method !== "GET") { const o = req.headers.origin; if (o && o !== expectedOrigin(req)) return sendJSON(res, 403, { error: "cross-origin request refused" }); }
 
       if (req.method === "GET" && p === "/api/portal/engagement") {
@@ -943,6 +948,13 @@ const server = http.createServer(async (req, res) => {
         if (si && !analyst.scopeIds.includes(si.id)) return sendJSON(res, 403, { error: "outside your assigned clients" });
       }
     }
+    // Veriark training — analyst-gated, returns BOTH modules so an analyst can review exactly what
+    // clients are trained on. A client session can NEVER reach this: currentAnalyst reads only the
+    // vsoc_session cookie, so a customer (vsoc_client only) is already refused by the 401 gate above.
+    if (analyst && req.method === "GET" && p === "/api/training") {
+      return sendJSON(res, 200, { modules: { analyst: MODULES.analyst, customer: MODULES.customer } });
+    }
+
     // CSRF defense-in-depth atop SameSite=Strict: refuse a cross-origin state-changing request.
     if (isApi && req.method !== "GET") {
       const origin = req.headers.origin;

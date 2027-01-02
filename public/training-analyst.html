@@ -1,0 +1,106 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Veriark — Analyst Training</title>
+<meta name="description" content="Operator training for Veriark engineers and analysts, plus the customer training for reference.">
+<link rel="icon" type="image/png" href="/assets/favicon-64.png">
+<link rel="stylesheet" href="/training.css">
+<style>
+  .switchbar{max-width:1120px;margin:0 auto;padding:18px 16px 0;display:flex;gap:14px;align-items:center;flex-wrap:wrap}
+  .switchbar .sl{font-size:11px;letter-spacing:.12em;text-transform:uppercase;color:var(--faint);font-weight:700}
+</style>
+</head>
+<body>
+  <header class="top">
+    <div class="brand"><img class="brand-logo" src="/assets/veriark-logo-navy@2x.png" alt="Veriark"><span class="brand-tag">Analyst Training</span></div>
+    <div class="spacer"></div>
+    <div id="who" class="who" hidden>
+      <span>Signed in: <b id="whoName"></b> · <span id="whoRole"></span></span>
+      <a class="btn ghost" href="/app">Back to console</a>
+      <button class="btn" id="logout">Sign out</button>
+    </div>
+  </header>
+
+  <div id="switchbar" class="switchbar" hidden>
+    <span class="sl">Module</span>
+    <div class="switcher" role="tablist" aria-label="Training module">
+      <button type="button" role="tab" data-m="analyst" aria-selected="true">Analyst training</button>
+      <button type="button" role="tab" data-m="customer" aria-selected="false">Customer training</button>
+    </div>
+  </div>
+
+  <main id="root"><div class="loadstate">Loading training…</div></main>
+
+  <div id="overlay" class="overlay" hidden>
+    <form id="loginForm" class="card-login" autocomplete="on">
+      <div class="brand"><img class="brand-logo" src="/assets/veriark-logo-navy@2x.png" alt="Veriark"></div>
+      <h1>Analyst sign-in</h1>
+      <p class="sub">Sign in with your Veriark operator account. Analyst access includes the customer training for reference.</p>
+      <label for="u">Username</label>
+      <input id="u" name="username" type="text" autocomplete="username" autocapitalize="none" required>
+      <label for="pw">Password</label>
+      <input id="pw" name="password" type="password" autocomplete="current-password" required>
+      <div id="loginErr" class="err" hidden></div>
+      <button class="btn primary" type="submit" id="loginBtn">Sign in</button>
+    </form>
+  </div>
+
+  <script src="/training-core.js"></script>
+  <script>
+    const $ = (s, r = document) => r.querySelector(s);
+    const $$ = (s, r = document) => Array.from(r.querySelectorAll(s));
+    let modules = null, current = "analyst";
+    async function api(method, path, body) {
+      const r = await fetch(path, { method, credentials: "same-origin", headers: { "content-type": "application/json" }, body: body ? JSON.stringify(body) : undefined });
+      return { status: r.status, body: await r.json().catch(() => ({})) };
+    }
+    async function boot() {
+      const r = await api("GET", "/api/training");
+      if (r.status === 401) return showLogin();
+      if (r.status !== 200 || !r.body.modules) {
+        $("#root").innerHTML = '<div class="loadstate">Training is temporarily unavailable. Please try again shortly.</div>';
+        return;
+      }
+      modules = r.body.modules;
+      const me = (await api("GET", "/api/auth/me")).body.analyst;
+      if (me) {
+        $("#whoName").textContent = me.displayName || me.username;
+        $("#whoRole").textContent = me.role || "";
+        $("#who").hidden = false;
+        $("#logout").onclick = async () => { await api("POST", "/api/auth/logout"); location.reload(); };
+      }
+      $("#switchbar").hidden = false;
+      $$(".switcher button").forEach((b) => b.addEventListener("click", () => { if (current !== b.dataset.m) { current = b.dataset.m; renderCurrent(); window.scrollTo({ top: 0, behavior: "auto" }); } }));
+      renderCurrent();
+    }
+    function renderCurrent() {
+      $$(".switcher button").forEach((b) => b.setAttribute("aria-selected", String(b.dataset.m === current)));
+      const mount = $("#root");
+      window.VeriarkTraining.render({ mount, module: modules[current] });
+      if (current === "customer") {
+        const note = document.createElement("div");
+        note.className = "audience-note";
+        note.innerHTML = "<div><b>Customer view.</b> This is exactly what your clients see. Review it so you know what they've been taught.</div>";
+        const doc = mount.querySelector(".doc");
+        if (doc) doc.insertBefore(note, doc.firstChild);
+      }
+    }
+    function showLogin() {
+      $("#root").innerHTML = "";
+      $("#overlay").hidden = false;
+      $("#loginForm").onsubmit = async (e) => {
+        e.preventDefault();
+        const b = $("#loginBtn"); b.disabled = true; b.textContent = "Signing in…";
+        const r = await api("POST", "/api/auth/login", { username: $("#u").value, password: $("#pw").value });
+        if (r.status === 200) { location.reload(); return; }
+        const err = $("#loginErr"); err.hidden = false; err.textContent = r.body.error || "Sign-in failed";
+        b.disabled = false; b.textContent = "Sign in";
+      };
+      $("#u").focus();
+    }
+    boot();
+  </script>
+</body>
+</html>

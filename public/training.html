@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Veriark — Customer Training</title>
+<meta name="description" content="Interactive training for Veriark clients: how your managed security works and how to verify it yourself.">
+<link rel="icon" type="image/png" href="/assets/favicon-64.png">
+<link rel="stylesheet" href="/training.css">
+</head>
+<body>
+  <header class="top">
+    <div class="brand"><img class="brand-logo" src="/assets/veriark-logo-navy@2x.png" alt="Veriark"><span class="brand-tag">Training</span></div>
+    <div class="spacer"></div>
+    <div id="who" class="who" hidden>
+      <span>Signed in: <b id="whoInst"></b></span>
+      <a class="btn ghost" href="/portal">Back to portal</a>
+      <button class="btn" id="logout">Sign out</button>
+    </div>
+  </header>
+
+  <main id="root"><div class="loadstate">Loading your training…</div></main>
+
+  <div id="overlay" class="overlay" hidden>
+    <form id="loginForm" class="card-login" autocomplete="on">
+      <div class="brand"><img class="brand-logo" src="/assets/veriark-logo-navy@2x.png" alt="Veriark"></div>
+      <h1>Customer training</h1>
+      <p class="sub">Sign in with your Veriark client account to access your training.</p>
+      <label for="u">Email</label>
+      <input id="u" name="username" type="email" autocomplete="username" autocapitalize="none" required>
+      <label for="pw">Password</label>
+      <input id="pw" name="password" type="password" autocomplete="current-password" required>
+      <div id="loginErr" class="err" hidden></div>
+      <button class="btn primary" type="submit" id="loginBtn">Sign in</button>
+      <p class="sub" style="margin-top:14px;text-align:center">Not a Veriark client yet? <a href="/support">Contact us</a>.</p>
+    </form>
+  </div>
+
+  <script src="/training-core.js"></script>
+  <script>
+    const $ = (s, r = document) => r.querySelector(s);
+    async function api(method, path, body) {
+      const r = await fetch(path, { method, credentials: "same-origin", headers: { "content-type": "application/json" }, body: body ? JSON.stringify(body) : undefined });
+      return { status: r.status, body: await r.json().catch(() => ({})) };
+    }
+    async function boot() {
+      const r = await api("GET", "/api/portal/training");
+      if (r.status === 401) return showLogin();
+      if (r.status !== 200 || !r.body.module) {
+        $("#root").innerHTML = '<div class="loadstate">Training is temporarily unavailable. Please try again shortly, or <a href="/support">contact support</a>.</div>';
+        return;
+      }
+      const me = (await api("GET", "/api/portal/me")).body.client;
+      if (me) {
+        $("#whoInst").textContent = me.institution.name;
+        $("#who").hidden = false;
+        $("#logout").onclick = async () => { await api("POST", "/api/portal/logout"); location.reload(); };
+      }
+      window.VeriarkTraining.render({ mount: $("#root"), module: r.body.module });
+    }
+    function showLogin() {
+      $("#root").innerHTML = "";
+      $("#overlay").hidden = false;
+      $("#loginForm").onsubmit = async (e) => {
+        e.preventDefault();
+        const b = $("#loginBtn"); b.disabled = true; b.textContent = "Signing in…";
+        const r = await api("POST", "/api/portal/login", { username: $("#u").value, password: $("#pw").value });
+        if (r.status === 200) { location.reload(); return; }
+        const err = $("#loginErr"); err.hidden = false; err.textContent = r.body.error || "Sign-in failed";
+        b.disabled = false; b.textContent = "Sign in";
+      };
+      $("#u").focus();
+    }
+    boot();
+  </script>
+</body>
+</html>
