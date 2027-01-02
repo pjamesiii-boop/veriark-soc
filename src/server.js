@@ -851,6 +851,72 @@ const server = http.createServer(async (req, res) => {
         if (pm[2] === ".html") { res.writeHead(200, { "content-type": "text/html; charset=utf-8" }); return res.end(renderPostureHTML(postureReportForRender(rep))); }
         return sendJSON(res, 200, { report: { ...reportRowView(rep), content: rep.content } });
       }
+      // UNIFIED SECURITY PROGRAM — the client's whole Veriark program (Detect · Fix · Comply) on one
+      // surface, plus ONE cross-product proof ledger. The unification is a single normalized proof-record
+      // contract that every Veriark product emits (see `proofContract` below). Detect (Veriark SOC) is
+      // wired to REAL data + real verifiable artifacts here. Fix (Estalon) and Comply (Entente) are
+      // honest, labeled seams — they are separate Raptor-governed products with no shared client identity
+      // or per-client proof feed YET, so we surface the lane + the contract they will emit into, and we do
+      // NOT fabricate live data for them. They populate the same ledger once client-tagged proof lands.
+      if (req.method === "GET" && p === "/api/portal/program") {
+        const rows = await store.clientListIncidents(client.institution_id);
+        // Per-row isolation: a single corrupt evidence blob must degrade ONE ledger line, never blank the
+        // whole program surface (lanes + proof). Drop + log the unreadable row; keep everything else.
+        const views = [];
+        for (const r of rows) {
+          try { views.push({ row: r, v: rowToView(r) }); }
+          catch (e) { console.warn(`[program] skipping unreadable incident ${r && r.id}: ${e.message}`); }
+        }
+        const byStatus = (s) => views.filter((x) => x.v.status === s).length;
+        const postures = (await store.listPostureReports(client.institution_id)).map(reportRowView);
+        // Real, already-verifiable SOC proof records, newest first.
+        const proof = [
+          ...postures.map((r) => ({
+            product: "soc", kind: "Posture report", ref: r.id,
+            title: `Security posture · ${String(r.periodStart).slice(0, 10)} → ${String(r.periodEnd).slice(0, 10)}`,
+            at: r.createdAt, hash: r.hash, anchored: !!r.anchored,
+            verifyUrl: `/api/portal/posture-reports/${r.id}.html`,
+          })),
+          ...views.filter((x) => x.v.status === "resolved").map(({ row, v }) => ({
+            product: "soc", kind: "Incident evidence", ref: v.ref,
+            title: `Incident ${v.ref} — ${v.incident.summary}`,
+            at: row.updated_at || row.created_at,
+            // Surface the REAL evidence hash + anchor state (the ledger subtitle promises recompute-able
+            // proof; incidents carry a signed, anchored EvidencePackage). null only if evidence is absent.
+            hash: v.evidence ? v.evidence.hash : null,
+            anchored: v.evidence ? !!v.evidence.anchored : null,
+            verifyUrl: `/api/portal/incidents/${row.id}/report.html`,
+          })),
+        ].sort((a, b) => new Date(b.at) - new Date(a.at));
+        await store.logAccess({ institutionId: client.institution_id, actorKind: "client", actor: client.username, action: "viewed_program" }).catch(() => {});
+        return sendJSON(res, 200, {
+          institution: { name: client.institution_name, slug: client.institution_slug },
+          lanes: [
+            {
+              key: "detect", product: "Veriark SOC", title: "Detect & respond", live: true,
+              blurb: "Governed detection and response. Every action is authorized deny-by-default, human-gated, and recorded as tamper-evident evidence.",
+              stats: [
+                { label: "incidents handled", v: rows.length },
+                { label: "contained", v: byStatus("resolved") },
+                { label: "in progress", v: byStatus("held") + byStatus("approving") + byStatus("ingesting") },
+                { label: "blocked by policy", v: byStatus("denied") },
+              ],
+            },
+            {
+              key: "fix", product: "Estalon", title: "Fix & remediate", live: false,
+              blurb: "Autonomous vulnerability remediation with proof — prove-real → fix → prove-gone → attest. Operated by Veriark; your remediation attestations appear in the ledger below once connected.",
+            },
+            {
+              key: "comply", product: "Entente", title: "Certify & comply", live: false,
+              blurb: "CMMC / NIST 800-171 certification — controls, evidence, and OSCAL drafting. Operated by Veriark; your compliance attestations appear in the ledger below once connected.",
+            },
+          ],
+          proof,
+          // The one record shape EVERY Veriark product emits — this is what unifies the three products
+          // into a single verifiable ledger. Surfaced so the contract is explicit, not implied.
+          proofContract: { product: "soc | fix | comply", kind: "string", ref: "string", title: "string", at: "iso-8601", hash: "sha-256 hex (null if not a hashed artifact)", anchored: "bool | null", verifyUrl: "string — recompute & verify yourself" },
+        });
+      }
       return sendJSON(res, 404, { error: "not found" });
     }
 

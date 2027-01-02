@@ -16,9 +16,49 @@ async function boot() {
   $("#whoInst").textContent = me.institution.name;
   $("#who").hidden = false;
   $("#logout").onclick = async () => { await api("POST", "/api/portal/logout"); location.reload(); };
+  await loadProgram();
   await load();
   await loadReports();
   await loadCommitments();
+}
+
+// Unified security program — the three Veriark lanes (Detect/Fix/Comply) + one cross-product proof
+// ledger. Detect is live SOC data; Fix/Comply are honest, labeled seams (no fabricated data).
+async function loadProgram() {
+  const el = $("#program");
+  if (!el) return;
+  const d = (await api("GET", "/api/portal/program")).body || {};
+  const lanes = d.lanes || [];
+  const proof = d.proof || [];
+  if (!lanes.length) { el.hidden = true; return; }
+  el.hidden = false;
+  const laneCard = (l) => `
+    <div class="lane ${l.live ? "" : "off"}">
+      <div class="lh"><span class="lt">${esc(l.title)}</span><span class="pill ${l.live ? "on" : "soon"}">${l.live ? "Active" : "Connecting"}</span></div>
+      <div class="lp">${esc(l.product)}</div>
+      ${l.live && l.stats ? l.stats.map((s) => `<div class="lstat"><span>${esc(s.label)}</span><b>${esc(s.v)}</b></div>`).join("") : `<p class="lb">${esc(l.blurb || "")}</p>`}
+    </div>`;
+  const seal = (r) => {
+    if (r.anchored) return `<span class="pseal s">✓ sealed to ledger</span>`;
+    if (r.anchored === false) return `<span class="pseal u">integrity recorded</span>`;
+    return `<span class="pseal u">verifiable report</span>`;
+  };
+  const precRow = (r) => `
+    <a class="prec" href="${esc(r.verifyUrl)}" target="_blank" rel="noopener">
+      <span class="pk">${esc(r.kind)}</span>
+      <span class="pt"><span class="ptt">${esc(r.title)}</span>${r.hash ? `<div class="ph">${esc(String(r.hash).slice(0, 24))}…</div>` : ""}</span>
+      ${seal(r)}
+      <span class="po">Verify ↗</span>
+    </a>`;
+  el.innerHTML = `
+    <div class="lanes">${lanes.map(laneCard).join("")}</div>
+    <div class="ledger">
+      <h2>Proof ledger</h2>
+      <p class="lsub">One verifiable record for every action across your program. Open any record to recompute its hash and confirm it independently — you don't have to take our word for it.</p>
+      ${proof.length
+        ? proof.map(precRow).join("")
+        : `<div class="empty-l">No proof records yet. When Veriark acts on your behalf, each action lands here as an independently verifiable artifact.</div>`}
+    </div>`;
 }
 
 // D5 — the client's periodic, verifiable security-posture reports.
@@ -82,13 +122,16 @@ const fmtDate = (d) => { try { return new Date(d).toLocaleString(); } catch { re
 
 async function load() {
   const d = (await api("GET", "/api/portal/incidents")).body;
-  $("#head").textContent = `Your security incidents — ${d.institution ? d.institution.name : ""}`;
+  $("#head").textContent = `Your security program${d.institution ? ` — ${d.institution.name}` : ""}`;
   const list = $("#list");
   const incidents = d.incidents || [];
+  const incHead = $("#incHead");
   if (!incidents.length) {
+    if (incHead) incHead.hidden = true;
     list.innerHTML = `<div class="empty"><div class="eh">No incidents on record</div><div>Your environment is quiet. When Veriark handles a security event for you, it will appear here with a verifiable report.</div></div>`;
     return;
   }
+  if (incHead) incHead.hidden = false;
   list.innerHTML = incidents.map((i) => `
     <div class="inc">
       <span class="sev ${esc(i.incident.severity)}" aria-hidden="true"></span>

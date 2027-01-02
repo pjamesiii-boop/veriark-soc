@@ -68,6 +68,35 @@
   .rep .rm{font-size:12.5px;color:var(--muted);flex:1}
   .rep .ro{color:var(--navy2);font-weight:600;font-size:13px}
   @media(max-width:620px){.rep{flex-wrap:wrap}.rep .rm{flex-basis:100%}}
+  /* Unified security program */
+  .program{margin:8px 0 8px}
+  .lanes{display:grid;grid-template-columns:repeat(3,1fr);gap:14px}
+  .lane{background:#fff;border:1px solid var(--line);border-radius:12px;padding:16px 16px 14px;display:flex;flex-direction:column}
+  .lane.off{background:#fbfcfe;border-style:dashed}
+  .lane .lh{display:flex;align-items:center;gap:8px;margin-bottom:3px}
+  .lane .lt{font-weight:800;font-size:15px;color:var(--navy)}
+  .lane .lp{font-size:11px;letter-spacing:.06em;text-transform:uppercase;color:var(--faint);margin-bottom:9px}
+  .lstat{display:flex;align-items:center;justify-content:space-between;font-size:13px;padding:3px 0;border-top:1px solid var(--line)}
+  .lstat:first-of-type{border-top:0}
+  .lstat b{font-variant-numeric:tabular-nums;font-size:15px}
+  .lane .lb{font-size:12.5px;color:var(--muted);line-height:1.45;margin:0}
+  .pill{font-size:10px;font-weight:800;letter-spacing:.06em;text-transform:uppercase;padding:2px 7px;border-radius:20px}
+  .pill.on{background:rgba(15,138,77,.12);color:var(--green)}
+  .pill.soon{background:#eef1f5;color:var(--faint)}
+  @media(max-width:720px){.lanes{grid-template-columns:1fr}}
+  .ledger{margin-top:22px}
+  .ledger h2{font-size:13px;letter-spacing:.1em;text-transform:uppercase;color:var(--navy2);margin:0 0 4px}
+  .ledger .lsub{color:var(--muted);font-size:13px;margin:0 0 14px;max-width:72ch}
+  .prec{display:flex;align-items:center;gap:12px;background:#fff;border:1px solid var(--line);border-radius:10px;padding:12px 15px;text-decoration:none;color:inherit;margin-bottom:9px}
+  .prec:hover{border-color:var(--navy2)}
+  .prec .pk{font-size:10px;font-weight:800;letter-spacing:.05em;text-transform:uppercase;color:var(--navy2);background:#eef2f8;border-radius:5px;padding:3px 7px;white-space:nowrap}
+  .prec .pt{flex:1;min-width:0}
+  .prec .ptt{font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .prec .ph{font-family:var(--mono);font-size:11px;color:var(--faint);margin-top:2px}
+  .prec .pseal{font-size:11px;font-weight:700;white-space:nowrap}
+  .prec .pseal.s{color:var(--green)}.prec .pseal.u{color:var(--faint)}
+  .prec .po{color:var(--navy2);font-weight:600;font-size:13px;white-space:nowrap}
+  .ledger .empty-l{background:#fbfcfe;border:1px dashed var(--line);border-radius:10px;padding:20px;color:var(--muted);font-size:13px;text-align:center}
 </style>
 </head>
 <body>
@@ -77,8 +106,10 @@
     <div id="who" class="who" hidden><span>Signed in: <b id="whoName"></b> · <span id="whoInst"></span></span><button class="btn" id="logout">Sign out</button></div>
   </header>
   <main class="wrap">
-    <h1 id="head">Your security incidents</h1>
-    <p class="intro">This is a live, verifiable record of the security operations Veriark runs on your behalf. Every resolved incident carries a tamper-evident evidence report your board or auditor can trust.</p>
+    <h1 id="head">Your security program</h1>
+    <p class="intro">Your whole Veriark program — detect, fix, and comply — in one place. Every action Veriark takes is recorded as a tamper-evident artifact you, your board, or your auditor can verify independently.</p>
+    <section id="program" class="program" hidden></section>
+    <h2 id="incHead" style="font-size:13px;letter-spacing:.1em;text-transform:uppercase;color:var(--navy2);margin:30px 0 2px" hidden>Recent incidents</h2>
     <div id="list"></div>
     <section id="reports" class="reports" hidden></section>
     <section id="commit" class="commit" hidden></section>
